@@ -91,7 +91,6 @@ function renderList() {
       <button class="ghost" data-ia="selall">${allOn ? 'Clear selection' : `Select all ${rows.length} shown`}</button>
       <button data-ia="sendsel" ${!sel.length || state.busy ? 'disabled' : ''}>${state.busy ? 'Sending…' : `Send email to ${sel.length || ''} selected`}</button>
     </div>
-    <div id="inv-progress"></div>
     ${rows.length ? `<div class="tablewrap"><table class="items inv">
       <thead><tr><th class="chk"><input type="checkbox" data-ia="pageall" ${slice.length && slice.every((p) => state.selected.has(p.id)) ? 'checked' : ''} aria-label="Select this page"></th>
         <th>Name</th><th>Email</th><th>Email status</th><th>Last sent</th><th>Feedback</th><th></th></tr></thead>
@@ -132,32 +131,74 @@ async function upload() {
   } finally { $('inv-upload').disabled = false; }
 }
 
+/* ------------------------------------------------------------------ centered overlay */
+let overlay;
+function showDialog(html) {
+  overlay?.remove();
+  overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(overlay);
+  overlay.querySelector('[data-autofocus]')?.focus();
+  return overlay;
+}
+const closeDialog = () => { overlay?.remove(); overlay = null; };
+// Resolves true when the "go" button is pressed, false on cancel / backdrop click / Esc.
+function askDialog(html, goLabel) {
+  return new Promise((resolve) => {
+    const el = showDialog(`${html}<div class="btns"><button class="ghost" data-d="no">Cancel</button><button data-d="yes" data-autofocus>${goLabel}</button></div>`);
+    const done = (v) => { document.removeEventListener('keydown', onKey); closeDialog(); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') done(false); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => { const d = e.target.closest('[data-d]')?.dataset.d; if (d) done(d === 'yes'); else if (e.target === el) done(false); });
+  });
+}
+function infoDialog(html) {
+  const el = showDialog(`${html}<div class="btns"><button data-d="ok" data-autofocus>OK</button></div>`);
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
+}
+
 async function send(ids) {
   if (state.busy || !ids.length) return;
-  if (!state.meta.mailConfigured) return alert('Email is not configured on the server yet. See the notice at the top of the page.');
-  const noun = ids.length === 1 ? state.list.find((p) => p.id === ids[0])?.email : `${ids.length} people`;
-  if (!confirm(`Send the feedback invitation to ${noun}?`)) return;
+  if (!state.meta.mailConfigured) return infoDialog('<h3>Email is not set up</h3><p>Add the SMTP settings to the server <code>.env</code> and restart. See the notice at the top of this page.</p>');
+  const total = ids.length;
+  const one = total === 1 ? esc(state.list.find((p) => p.id === ids[0])?.email) : '';
+  const go = await askDialog(`<h3>Send invitation emails?</h3><div class="count">${total} <small>recipient${total === 1 ? '' : 's'}</small></div><p>${one || 'Each person receives their own unique feedback link.'}</p>`, `Send ${total === 1 ? 'email' : 'to ' + total}`);
+  if (!go) return;
+
   const subject = $('inv-subject').value, message = $('inv-message').value;
   state.busy = true; renderList();
   let ok = 0; const failed = [];
+  const draw = () => {
+    const doneN = ok + failed.length;
+    showDialog(`<h3>Sending emails…</h3><div class="count">${ok} <small>of ${total} sent</small></div>
+      <div class="bar"><div style="width:${(doneN / total) * 100}%"></div></div>
+      <div class="stats"><span class="g">✓ ${ok} sent</span><span class="r">✕ ${failed.length} failed</span><span>${total - doneN} remaining</span></div>
+      <p>Please keep this page open.</p>`);
+  };
+  draw();
   for (let i = 0; i < ids.length; i += BATCH) {
     const part = ids.slice(i, i + BATCH);
-    $('inv-progress').innerHTML = `<div class="warn">Sending… ${Math.min(i, ids.length)} of ${ids.length} done</div>`;
     try {
       const { results } = await api('/api/admin/invitees/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part, subject, message }) });
       for (const r of results) r.ok ? ok++ : failed.push(r);
     } catch (e) {
       for (const id of part) failed.push({ id, error: e.message });
-      if (/not configured/i.test(e.message)) break;
     }
+    draw();
   }
   state.busy = false;
   await load();
   state.selected = new Set(failed.map((f) => f.id)); // leave only failures selected so they are easy to retry
   renderList();
   const who = (id) => esc(state.list.find((p) => p.id === id)?.email || id);
-  $('inv-progress').innerHTML = `<div class="${failed.length ? 'warn' : 'ok'}"><b>${ok}</b> sent${failed.length ? `, <b>${failed.length}</b> failed (still selected so you can retry)` : '.'}
-    ${failed.length ? `<details open><summary>Failures</summary>${failed.slice(0, 20).map((f) => `${who(f.id)} – ${esc(f.error)}`).join('<br>')}</details>` : ''}</div>`;
+  const el = showDialog(`<h3>${failed.length ? (ok ? 'Finished with some errors' : 'Could not send') : 'All emails sent'}</h3>
+    <div class="count">${ok} <small>of ${total} sent</small></div>
+    <div class="bar"><div style="width:${(ok / total) * 100}%"></div></div>
+    <div class="stats"><span class="g">✓ ${ok} sent</span><span class="r">✕ ${failed.length} failed</span></div>
+    ${failed.length ? `<p>Failed recipients stay selected so you can retry.</p><div class="fails">${failed.slice(0, 20).map((f) => `<b>${who(f.id)}</b>: ${esc(f.error)}`).join('<br>')}${failed.length > 20 ? '<br>…' : ''}</div>` : ''}
+    <div class="btns"><button data-d="ok" data-autofocus>Close</button></div>`);
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
 }
 
 const find = (id) => state.list.find((p) => p.id === Number(id));
@@ -167,7 +208,7 @@ app.addEventListener('click', async (e) => {
   if (pill) { state.filter = pill.dataset.filter; state.page = 1; return renderList(); }
   const el = e.target.closest('[data-ia]');
   if (!el || el.type === 'checkbox') return;
-  const { act, id } = el.dataset;
+  const { ia: act, id } = el.dataset;
   if (act === 'sample') {
     e.preventDefault();
     const a = document.createElement('a');

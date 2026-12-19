@@ -5,6 +5,7 @@
   "scripts": {
     "init-db": "node src/initDb.js",
     "start": "node src/index.js",
+    "test-mail": "node src/testMail.js",
     "dev": "node --watch src/index.js"
   },
   "dependencies": {

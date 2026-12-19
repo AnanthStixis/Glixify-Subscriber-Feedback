@@ -1,6 +1,7 @@
 // Parses an uploaded user list (.csv or .xlsx) into [{ name, email }] rows.
 import ExcelJS from 'exceljs';
 
+export const NO_RECIPIENTS = 'No recipients with an email address were found in this file.';
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Minimal RFC-4180 CSV parser (quotes, escaped quotes, CRLF, embedded newlines).
@@ -47,7 +48,7 @@ const norm = (s) => String(s).toLowerCase().replace(/[^a-z]/g, '');
 // rows -> { people: [{name,email,line}], invalid: [{line,reason,raw}] }
 export function extract(rows) {
   rows = rows.filter((r) => r.some((c) => String(c).trim() !== ''));
-  if (!rows.length) return { people: [], invalid: [] };
+  if (!rows.length) throw new Error(NO_RECIPIENTS);
   const head = rows[0].map(norm);
   let nameCol = head.findIndex((h) => ['name', 'fullname', 'username', 'membername'].includes(h));
   let emailCol = head.findIndex((h) => ['email', 'emailid', 'emailaddress', 'mail', 'emailids'].includes(h));
@@ -56,7 +57,7 @@ export function extract(rows) {
     // No recognisable header row: find the column that looks like emails, name = the other first column
     const first = rows[0];
     emailCol = first.findIndex((c) => EMAIL_RE.test(String(c).trim()));
-    if (emailCol === -1) throw new Error('Could not find an "email" column. Use a header row such as: name, email');
+    if (emailCol === -1) throw new Error(NO_RECIPIENTS + ' The file needs an "email" column, for example a header row of: name, email.');
     nameCol = first.findIndex((_, i) => i !== emailCol);
     start = 0;
   } else if (nameCol === -1) {
@@ -77,6 +78,20 @@ export function extract(rows) {
 
 export async function parseUserList(buf, filename = '') {
   const isXlsx = /\.xlsx$/i.test(filename) || (buf.length > 3 && buf[0] === 0x50 && buf[1] === 0x4b);
-  const rows = isXlsx ? await parseXlsx(buf) : parseCsv(buf.toString('utf8'));
-  return extract(rows);
+  const looksBinary = !isXlsx && buf.subarray(0, 2000).includes(0);
+  if (looksBinary || (!isXlsx && /\.(xls|pdf|docx?|pptx?|png|jpe?g|gif|zip)$/i.test(filename))) {
+    throw new Error('Unsupported file. Please upload a .csv or .xlsx file with name and email columns.');
+  }
+  let rows;
+  try {
+    rows = isXlsx ? await parseXlsx(buf) : parseCsv(buf.toString('utf8'));
+  } catch {
+    throw new Error('Could not read this file. Please upload a valid .csv or .xlsx file.');
+  }
+  const result = extract(rows);
+  if (!result.people.length) {
+    const n = result.invalid.length;
+    throw new Error(`${NO_RECIPIENTS}${n ? ` All ${n} row${n === 1 ? ' was' : 's were'} skipped (missing name or invalid email).` : ''}`);
+  }
+  return result;
 }

@@ -79,7 +79,7 @@ app.get('/api/admin/invitees', async (_req, res) => {
 
 // Upload a .csv / .xlsx of name + email. Existing emails are left untouched (same link is kept).
 app.post('/api/admin/invitees/import', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
-  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'No file received.' });
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'The file is empty. Please upload a .csv or .xlsx file with name and email columns.' });
   let parsed;
   try {
     parsed = await parseUserList(req.body, String(req.query.filename || ''));
