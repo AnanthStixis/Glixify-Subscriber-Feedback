@@ -1,56 +1,52 @@
 # Deploy Glixify Feedback (Docker, no compose)
 
-Port **8006** is free in your `docker ps` list (8004 is used by stixis-feedback). Check on the server first:
+The app container talks to a PostgreSQL server on another machine (10.0.0.15).
+Port **8006** is used for the app (8004 is stixis-feedback). Check it is free:
 
 ```bash
 ss -ltn | grep 8006      # no output = free
 ```
 
-Copy the `server/` folder to the Linux server, then from inside it:
+## 1. Database (one time, on the Postgres server)
 
-```bash
-cp .env.docker.example .env      # edit the values (PGPASSWORD etc.)
+Create a dedicated database and user for this app (do not reuse another app's login):
+
+```sql
+CREATE USER glixify_app WITH PASSWORD 'change_me';
+CREATE DATABASE glixify_feedback OWNER glixify_app;
 ```
 
-## Deploy / redeploy (same pattern as stixis-feedback)
+`pg_hba.conf` on the DB server must allow the Docker host, e.g.
+`host glixify_feedback glixify_app <docker-server-ip>/32 scram-sha-256`, then reload Postgres.
+Tables are created automatically when the container starts.
 
-Postgres installed on the server itself (Option A):
+## 2. Configure (on the Docker server, from the repo root)
 
 ```bash
+cp server/.env.docker.example server/.env
+nano server/.env          # PGHOST=10.0.0.15, PGUSER, PGPASSWORD, PGDATABASE; keep PORT=8006
+```
+
+## 3. Deploy / redeploy (from the repo root)
+
+```bash
+git pull
 docker stop glixify-feedback && docker rm glixify-feedback
-docker build -t glixify-feedback .
-docker run -d --name glixify-feedback --restart unless-stopped -p 8006:8006 --add-host=host.docker.internal:host-gateway --env-file .env glixify-feedback
+docker build -t glixify-feedback server
+docker run -d --name glixify-feedback --restart unless-stopped -p 8006:8006 --env-file server/.env glixify-feedback
 ```
 
-The first time, Postgres must accept connections from Docker: in `postgresql.conf` set
-`listen_addresses = '*'` (or include the docker0 IP) and in `pg_hba.conf` add
-`host all all 172.16.0.0/12 scram-sha-256`, then restart Postgres.
+(First ever deploy: the `docker stop` line prints "No such container" - ignore it.)
 
-(First ever deploy: the `docker stop/rm` line prints "No such container" - ignore it.)
-
-## Postgres in its own container instead (Option B, still no compose)
-
-```bash
-docker network create glixify-net
-docker volume create glixify-pgdata
-docker run -d --name glixify-postgres --restart unless-stopped --network glixify-net \
-  -v glixify-pgdata:/var/lib/postgresql/data \
-  -e POSTGRES_PASSWORD=change_me -e POSTGRES_DB=glixify_feedback postgres:16-alpine
-
-# .env: PGHOST=glixify-postgres  PGPASSWORD=change_me
-docker run -d --name glixify-feedback --restart unless-stopped --network glixify-net -p 8006:8006 --env-file .env glixify-feedback
-```
-
-## Check
+## 4. Check
 
 ```bash
 docker logs -f glixify-feedback     # "Schema ready." then "Listening on http://localhost:8006"
-docker ps --filter name=glixify-feedback   # STATUS should become (healthy)
+docker ps --filter name=glixify-feedback   # STATUS becomes (healthy)
 curl http://localhost:8006/api/health
 ```
 
 - Form:      `http://<server>:8006/`
 - Dashboard: `http://<server>:8006/admin`  (**no password**, so restrict access: firewall / VPN / reverse-proxy auth)
 
-The database tables are created automatically on every start (safe to repeat).
-Sample data (optional): `docker exec glixify-feedback node src/seedSample.js`  /  remove with `... --remove`.
+Optional sample data: `docker exec glixify-feedback node src/seedSample.js`  /  remove with `... --remove`.

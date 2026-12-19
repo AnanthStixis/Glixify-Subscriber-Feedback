@@ -10,14 +10,20 @@ const base = {
 };
 const dbName = process.env.PGDATABASE || 'glixify_feedback';
 
-const admin = new pg.Client({ ...base, database: 'postgres' });
-await admin.connect();
-const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [dbName]);
-if (!rowCount) {
-  await admin.query(`CREATE DATABASE "${dbName}"`);
-  console.log(`Created database ${dbName}`);
+// Creating the database is optional: if the user is not allowed to (or cannot reach the
+// maintenance "postgres" db), carry on and assume the database already exists.
+try {
+  const admin = new pg.Client({ ...base, database: 'postgres' });
+  await admin.connect();
+  const { rowCount } = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [dbName]);
+  if (!rowCount) {
+    await admin.query(`CREATE DATABASE "${dbName}"`);
+    console.log(`Created database ${dbName}`);
+  }
+  await admin.end();
+} catch (err) {
+  console.warn(`Skipping database creation (${err.message}). Using existing database "${dbName}".`);
 }
-await admin.end();
 
 const db = new pg.Client({ ...base, database: dbName });
 await db.connect();
