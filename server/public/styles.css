@@ -249,3 +249,29 @@ button.pg:disabled { opacity:.4; cursor:not-allowed; }
   button.pg { padding:8px 10px; min-width:36px; }
   .psize select { font-size:16px; }
 }
+
+/* ---- invitations page ---- */
+a.btn { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; font-family:inherit; font-size:1rem; cursor:pointer; padding:7px 16px; border-radius:10px; font-weight:600; }
+a.btn.ghost { background:#fff; color:var(--navy); border:1.5px solid var(--line); } a.btn.ghost:hover { background:var(--sky); border-color:var(--navy); }
+.box { background:var(--sky); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-top:14px; }
+.box h3 { margin:0 0 4px; } .box label { display:block; font-weight:600; color:var(--navy); font-size:.85rem; margin-top:10px; }
+.box textarea, .box .text { margin-top:4px; }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+.warn { background:#fff8e6; border:1px solid #f5d98b; color:#7a5a00; padding:11px 14px; border-radius:10px; margin-top:14px; font-size:.88rem; }
+.ok { background:#e8f7ef; border:1px solid #b7e4cd; color:#14724d; padding:11px 14px; border-radius:10px; margin-top:12px; font-size:.88rem; }
+.ok details, .warn details { margin-top:6px; } .ok summary, .warn summary { cursor:pointer; font-weight:600; }
+.b-pending { background:#eef2f7; color:#51606f; } .b-sent { background:#dcf5e9; color:#14724d; } .b-failed { background:#fde4e4; color:#a32424; }
+table.inv tbody tr { cursor:default; } table.inv td.chk, table.inv th.chk { width:36px; padding-right:0; }
+table.inv td.acts { white-space:nowrap; text-align:right; } table.inv td.acts button { padding:5px 12px; font-size:.78rem; margin-left:6px; }
+button.danger { color:#a32424; } button.danger:hover { background:#fde4e4; border-color:#a32424; }
+.selbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0 8px; font-size:.88rem; color:var(--mute); }
+.selbar b { color:var(--navy); }
+.sub small { color:var(--mute); }
+@media (max-width:760px) { table.inv td.chk { display:none; } table.inv td.acts { justify-content:flex-end; } }
+
+/* ---- admin tabs ---- */
+.tabs { display:flex; gap:6px; margin:-4px 0 18px; border-bottom:2px solid var(--line); }
+.tabs a { padding:10px 20px; margin-bottom:-2px; text-decoration:none; color:var(--mute); font-weight:700; border-bottom:3px solid transparent; border-radius:8px 8px 0 0; }
+.tabs a:hover { color:var(--navy); background:var(--sky); }
+.tabs a.on { color:var(--navy); border-bottom-color:var(--orange); }
+[hidden] { display:none !important; }

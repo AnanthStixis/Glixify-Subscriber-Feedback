@@ -1,10 +1,10 @@
 import { sections } from './questions.js';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const token = new URLSearchParams(location.search).get('t') || '';
 const app = document.getElementById('app');
 const total = sections.length;
 
-const state = { step: 0, who: { name: '', email: '' }, answers: {}, error: '', busy: false, done: false };
+const state = { step: 0, invite: null, fatal: '', answers: {}, error: '', busy: false, done: false };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const A = (k) => state.answers[k];
@@ -50,21 +50,26 @@ function question(q) {
   </div>`;
 }
 
+const notice = (title, msg) => `<div class="thanks"><h1>${esc(title)}</h1><p>${esc(msg)}</p></div>`;
+
 function render() {
+  if (state.fatal) { app.innerHTML = notice('Link not available', state.fatal); return; }
+  if (!state.invite) { app.innerHTML = '<div class="thanks"><p>Loading…</p></div>'; return; }
+  if (state.invite.submitted && !state.done) {
+    app.innerHTML = notice('Already submitted', 'We have already received your feedback. Thank you for taking the time to share it with us.');
+    return;
+  }
   if (state.done) {
     app.innerHTML = `<div class="thanks"><div class="tick"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
       <h1>Thank you!</h1><p>Thank you for taking the time to share your feedback with us.</p></div>`;
     return;
   }
-  const { step, who } = state;
+  const { step } = state;
   const body = step === 0
     ? `<section>
         <p class="intro">Thank you for being part of Glixify. We'd like to understand your experience, the value you received, and why you chose not to renew. Your feedback will help us improve our technology, clinical support, personalised recommendations and subscription offerings.</p>
-        <h2>About you</h2>
-        <label class="field">Full name <span class="req">*</span>
-          <input class="text" data-who="name" value="${esc(who.name)}" autocomplete="name"></label>
-        <label class="field">Email <span class="req">*</span>
-          <input class="text" type="email" data-who="email" value="${esc(who.email)}" autocomplete="email"></label>
+        <h2>Hello, ${esc(state.invite.name)}</h2>
+        <p class="sub">Your answers are linked to your personal invitation. Press <b>Start</b> when you are ready.</p>
       </section>`
     : `<section><h2>${esc(sections[step - 1].title)}</h2>${sections[step - 1].questions.map(question).join('')}</section>`;
 
@@ -95,7 +100,7 @@ async function submit() {
   try {
     const res = await fetch('/api/feedback', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: state.who.name, email: state.who.email, answers: state.answers }),
+      body: JSON.stringify({ token, answers: state.answers }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Submission failed.');
@@ -113,10 +118,6 @@ app.addEventListener('click', (e) => {
   if (act === 'back') return go(state.step - 1);
   if (act === 'submit') return submit();
   if (act === 'next') {
-    if (state.step === 0) {
-      if (!state.who.name.trim()) { state.error = 'Please enter your name.'; return render(); }
-      if (!EMAIL_RE.test(state.who.email.trim())) { state.error = 'Please enter a valid email address.'; return render(); }
-    }
     go(state.step + 1);
   }
 });
@@ -125,7 +126,6 @@ app.addEventListener('click', (e) => {
 // checkboxes and selects re-render because they can reveal/hide other fields.
 app.addEventListener('input', (e) => {
   const t = e.target;
-  if (t.dataset.who) { state.who[t.dataset.who] = t.value; return; }
   if (t.dataset.k && (t.tagName === 'TEXTAREA' || t.type === 'text')) state.answers[t.dataset.k] = t.value;
 });
 
@@ -144,4 +144,17 @@ app.addEventListener('change', (e) => {
   render();
 });
 
-render();
+async function init() {
+  render();
+  if (!token) { state.fatal = 'Please open the personal feedback link from your invitation email.'; return render(); }
+  try {
+    const res = await fetch('/api/invite/' + encodeURIComponent(token));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'This feedback link is not valid.');
+    state.invite = data;
+  } catch (e) {
+    state.fatal = e.message;
+  }
+  render();
+}
+init();

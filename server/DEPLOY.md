@@ -46,7 +46,18 @@ docker ps --filter name=glixify-feedback   # STATUS becomes (healthy)
 curl http://localhost:8006/api/health
 ```
 
-- Form:      `http://<server>:8006/`
-- Dashboard: `http://<server>:8006/admin`  (**no password**, so restrict access: firewall / VPN / reverse-proxy auth)
+- Admin: `http://<server>:8006/admin` has two tabs: **Responses** (dashboard, exports) and **Invitations** (upload the user list, email each person their unique link). `/invites` redirects to the Invitations tab.
+- Form:        only opens from a personal link, `http://<server>:8006/?t=<token>` (opening `/` alone shows "link not available")
+
+## Invitation emails and admin login
+
+Add these to `server/.env` (see `.env.docker.example`), then rebuild/restart the container:
+
+- `PUBLIC_BASE_URL`: the address people open in a browser; every feedback link is built from it.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`: your mail server.
+- `ADMIN_USER` / `ADMIN_PASSWORD`: optional. When `ADMIN_PASSWORD` is set, `/admin` and `/api/admin/*`
+  ask for a login. If left blank those pages have **no password**, so restrict access (firewall / VPN / reverse proxy).
+
+The database schema upgrades itself on start (new `invitees` table), so existing responses are kept.
 
 Optional sample data: `docker exec glixify-feedback node src/seedSample.js`  /  remove with `... --remove`.

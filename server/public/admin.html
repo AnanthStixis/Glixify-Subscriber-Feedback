@@ -12,9 +12,29 @@
     <header class="hero">
       <img class="logo" src="/glixify-logo-transparent.png" alt="Glixify – The Spark of Metabolic Reversal" width="270" height="92" />
       <h1>Feedback Admin</h1>
-      <p>Member responses &amp; insights</p>
+      <p>Responses, invitations &amp; insights</p>
     </header>
-    <main class="card" id="app"></main>
+    <main class="card wide">
+      <nav class="tabs" id="tabs" role="tablist">
+        <a href="#responses" data-tab="responses" role="tab">Responses</a>
+        <a href="#invitations" data-tab="invitations" role="tab">Invitations</a>
+      </nav>
+      <div id="app"></div>
+      <div id="invApp" hidden></div>
+    </main>
     <script type="module" src="/admin.js"></script>
+    <script type="module">
+      // Tab router: #responses (default) / #invitations. The invitations module loads on first use.
+      let invites;
+      async function route() {
+        const tab = location.hash === '#invitations' ? 'invitations' : 'responses';
+        document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+        document.getElementById('app').hidden = tab !== 'responses';
+        document.getElementById('invApp').hidden = tab !== 'invitations';
+        if (tab === 'invitations' && !invites) { invites = import('/invites.js').then((m) => m.start()); }
+      }
+      addEventListener('hashchange', route);
+      route();
+    </script>
   </body>
 </html>

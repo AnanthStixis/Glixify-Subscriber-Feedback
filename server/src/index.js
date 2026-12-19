@@ -3,33 +3,142 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import 'dotenv/config';
 import { pool } from './db.js';
+import crypto from 'node:crypto';
 import { buildXlsx, buildPdf } from './export.js';
+import { parseUserList } from './importList.js';
+import { sendInvite, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
 
 const app = express();
 app.use(express.json({ limit: '200kb' }));
-// Static pages: / -> index.html, /admin -> admin.html
-app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public'), { extensions: ['html'] }));
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Optional HTTP Basic login for the admin pages and APIs (enabled when ADMIN_PASSWORD is set).
+app.use((req, res, next) => {
+  const pw = process.env.ADMIN_PASSWORD;
+  if (!pw || !/^\/(admin|invites)(\.html)?(\/|$)|^\/api\/admin\//i.test(req.path)) return next();
+  const [u, ...rest] = Buffer.from((req.headers.authorization || '').replace(/^Basic /i, ''), 'base64').toString().split(':');
+  const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  if (same(u || '', process.env.ADMIN_USER || 'admin') && same(rest.join(':'), pw)) return next();
+  res.set('WWW-Authenticate', 'Basic realm="Glixify admin"').status(401).send('Authentication required.');
+});
+app.get(['/invites', '/invites.html'], (_req, res) => res.redirect('/admin#invitations'));
+// Static pages: / -> index.html, /admin -> admin.html, /invites -> invites.html
+app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public'), { extensions: ['html'] }));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-app.post('/api/feedback', async (req, res) => {
-  const { name, email, answers } = req.body || {};
-  const n = typeof name === 'string' ? name.trim() : '';
-  const e = typeof email === 'string' ? email.trim() : '';
-  if (!n) return res.status(400).json({ error: 'Name is required.' });
-  if (!EMAIL_RE.test(e)) return res.status(400).json({ error: 'A valid email is required.' });
-  if (answers && typeof answers !== 'object') return res.status(400).json({ error: 'Invalid answers.' });
+// Feedback link landing: who is this link for, and have they already responded?
+app.get('/api/invite/:token', async (req, res) => {
   try {
     const { rows } = await pool.query(
-      'INSERT INTO feedback_responses (name, email, answers) VALUES ($1,$2,$3) RETURNING id',
-      [n.slice(0, 200), e.slice(0, 200), answers || {}]
+      `SELECT i.name, EXISTS (SELECT 1 FROM feedback_responses f WHERE f.invitee_id = i.id) AS submitted
+         FROM invitees i WHERE i.token = $1`, [req.params.token]);
+    if (!rows.length) return res.status(404).json({ error: 'This feedback link is not valid.' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  }
+});
+
+app.post('/api/feedback', async (req, res) => {
+  const { token, answers } = req.body || {};
+  if (typeof token !== 'string' || !token) return res.status(400).json({ error: 'This feedback link is not valid.' });
+  if (answers && typeof answers !== 'object') return res.status(400).json({ error: 'Invalid answers.' });
+  try {
+    const inv = await pool.query('SELECT id, name, email FROM invitees WHERE token = $1', [token]);
+    if (!inv.rows.length) return res.status(404).json({ error: 'This feedback link is not valid.' });
+    const { id, name, email } = inv.rows[0];
+    const { rows } = await pool.query(
+      'INSERT INTO feedback_responses (name, email, answers, invitee_id) VALUES ($1,$2,$3,$4) RETURNING id',
+      [name, email, answers || {}, id]
     );
     res.status(201).json({ id: rows[0].id });
   } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'Feedback has already been submitted for this link. Thank you!' });
     console.error(err);
     res.status(500).json({ error: 'Could not save your response.' });
+  }
+});
+
+/* ---------------------------------------------------------------- invitees (admin) */
+const INVITEE_COLS = `i.id, i.name, i.email, i.token, i.email_status, i.sent_at, i.send_count, i.last_error, i.created_at,
+  (SELECT max(f.created_at) FROM feedback_responses f WHERE f.invitee_id = i.id) AS responded_at`;
+
+app.get('/api/admin/invitees', async (_req, res) => {
+  try {
+    const { rows } = await pool.query(`SELECT ${INVITEE_COLS} FROM invitees i ORDER BY i.created_at DESC, i.id DESC`);
+    res.json({
+      mailConfigured: mailConfigured(), baseUrl: baseUrl(), defaults: { subject: DEFAULT_SUBJECT, message: DEFAULT_MESSAGE },
+      invitees: rows.map(({ token, ...r }) => ({ ...r, link: linkFor(token) })),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Database error.' });
+  }
+});
+
+// Upload a .csv / .xlsx of name + email. Existing emails are left untouched (same link is kept).
+app.post('/api/admin/invitees/import', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'No file received.' });
+  let parsed;
+  try {
+    parsed = await parseUserList(req.body, String(req.query.filename || ''));
+  } catch (err) {
+    return res.status(400).json({ error: err.message || 'Could not read the file.' });
+  }
+  const seen = new Set();
+  const added = [], duplicates = [], invalid = [...parsed.invalid];
+  try {
+    for (const p of parsed.people) {
+      const key = p.email.toLowerCase();
+      if (seen.has(key)) { duplicates.push({ line: p.line, email: p.email, reason: 'Repeated in file' }); continue; }
+      seen.add(key);
+      const token = crypto.randomBytes(18).toString('base64url');
+      const { rowCount } = await pool.query(
+        'INSERT INTO invitees (name, email, token) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [p.name, p.email, token]);
+      if (rowCount) added.push(p.email); else duplicates.push({ line: p.line, email: p.email, reason: 'Already in the list' });
+    }
+    res.json({ added: added.length, duplicates, invalid });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Import failed.' });
+  }
+});
+
+app.delete('/api/admin/invitees/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM invitees WHERE id = $1', [Number(req.params.id) || 0]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Database error.' });
+  }
+});
+
+// Send invitation emails to the given invitee ids (the page sends them in batches of a few dozen).
+app.post('/api/admin/invitees/send', async (req, res) => {
+  const { ids, subject, message } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'Select at least one person.' });
+  if (ids.length > 50) return res.status(400).json({ error: 'Send at most 50 emails per request.' });
+  if (!mailConfigured()) return res.status(400).json({ error: 'Email is not configured on the server (SMTP_* and MAIL_FROM in .env).' });
+  try {
+    const { rows } = await pool.query('SELECT id, name, email, token FROM invitees WHERE id = ANY($1::int[])', [ids.map(Number).filter(Number.isInteger)]);
+    const results = [];
+    const sendOne = async (p) => {
+      try {
+        await sendInvite(p, subject, message);
+        await pool.query("UPDATE invitees SET email_status='sent', sent_at=now(), send_count=send_count+1, last_error=NULL WHERE id=$1", [p.id]);
+        results.push({ id: p.id, ok: true });
+      } catch (err) {
+        await pool.query("UPDATE invitees SET email_status='failed', last_error=$2 WHERE id=$1", [p.id, String(err.message).slice(0, 500)]);
+        results.push({ id: p.id, ok: false, error: err.message });
+      }
+    };
+    for (let i = 0; i < rows.length; i += 3) await Promise.all(rows.slice(i, i + 3).map(sendOne));
+    res.json({ results });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Sending failed.' });
   }
 });
 

@@ -1,0 +1,221 @@
+const app = document.getElementById('invApp');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (d) => (d ? new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '–');
+const BATCH = 20; // emails per request
+
+const state = { list: [], filter: 'all', search: '', selected: new Set(), page: 1, size: 25, meta: {}, busy: false };
+const SAVED = 'glixify.invite.template';
+
+const FILTERS = [
+  ['all', 'All', () => true],
+  ['unsent', 'Not sent', (p) => p.email_status === 'pending'],
+  ['sent', 'Sent', (p) => p.email_status === 'sent'],
+  ['failed', 'Failed', (p) => p.email_status === 'failed'],
+  ['waiting', 'Not responded', (p) => !p.responded_at],
+  ['done', 'Responded', (p) => !!p.responded_at],
+];
+
+const $ = (id) => document.getElementById(id);
+
+async function api(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function visible() {
+  const f = FILTERS.find((x) => x[0] === state.filter)[2];
+  const s = state.search.trim().toLowerCase();
+  return state.list.filter((p) => f(p) && (!s || `${p.name} ${p.email}`.toLowerCase().includes(s)));
+}
+
+/* ------------------------------------------------------------------ shell (rendered once) */
+function shell() {
+    const saved = JSON.parse(localStorage.getItem(SAVED) || 'null');
+  app.innerHTML = `
+    <div class="toolbar"><h1>Invitations</h1>
+      <div class="actions"><button class="ghost" data-ia="refresh">Refresh</button></div></div>
+    <div id="inv-mailwarn"></div>
+
+    <div class="box">
+      <h3>1. Upload your user list</h3>
+      <div class="sub">A <b>.csv</b> or <b>.xlsx</b> file with a <b>name</b> and an <b>email</b> column. Each person gets their own unique feedback link. People already in the list keep their existing link.
+        <a href="#" data-ia="sample">Download a sample file</a></div>
+      <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv"><button id="inv-upload" data-ia="upload">Upload</button></div>
+      <div id="inv-importout"></div>
+    </div>
+
+    <div class="box">
+      <h3>2. Email message</h3>
+      <div class="sub">Use <code>{{name}}</code> for the person's name and <code>{{link}}</code> for their unique feedback link.</div>
+      <label for="inv-subject">Subject</label><input class="text" id="inv-subject">
+      <label for="inv-message">Message</label><textarea id="inv-message" rows="10"></textarea>
+      <div class="row"><button class="ghost" data-ia="resetmsg">Reset to default</button></div>
+    </div>
+
+    <h2 class="sec">3. Choose recipients and send</h2>
+    <div class="filters">
+      <div class="pills" id="inv-pills">${FILTERS.map(([k, l]) => `<button class="pill" data-filter="${k}">${l}</button>`).join('')}</div>
+      <input class="text search" id="inv-search" placeholder="Search name or email…">
+    </div>
+    <div id="inv-list"></div>`;
+  $('inv-search').addEventListener('input', (e) => { state.search = e.target.value; state.page = 1; renderList(); });
+  $('inv-subject').value = saved?.subject ?? state.meta.defaults.subject;
+  $('inv-message').value = saved?.message ?? state.meta.defaults.message;
+  for (const id of ['subject', 'message']) $('inv-' + id).addEventListener('input', () =>
+    localStorage.setItem(SAVED, JSON.stringify({ subject: $('inv-subject').value, message: $('inv-message').value })));
+}
+
+function renderWarn() {
+  $('inv-mailwarn').innerHTML = state.meta.mailConfigured ? '' :
+    `<div class="warn"><b>Email is not set up on the server yet.</b> Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM to the server <code>.env</code> and restart. Until then you can still upload the list and copy each person's link.</div>`;
+}
+
+/* ------------------------------------------------------------------ list */
+const statusBadge = (p) => `<span class="badge b-${p.email_status}" ${p.last_error ? `title="${esc(p.last_error)}"` : ''}>${{ pending: 'Not sent', sent: 'Sent', failed: 'Failed' }[p.email_status]}</span>`;
+
+function renderList() {
+  const rows = visible();
+  document.querySelectorAll('#inv-pills .pill').forEach((b) => b.classList.toggle('on', b.dataset.filter === state.filter));
+  if (!state.list.length) { $('inv-list').innerHTML = '<div class="empty">No one yet. Upload a user list above to get started.</div>'; return; }
+  const pages = Math.max(1, Math.ceil(rows.length / state.size));
+  state.page = Math.min(Math.max(1, state.page), pages);
+  const slice = rows.slice((state.page - 1) * state.size, state.page * state.size);
+  const sel = [...state.selected].filter((id) => state.list.some((p) => p.id === id));
+  const allOn = rows.length > 0 && rows.every((p) => state.selected.has(p.id));
+
+  $('inv-list').innerHTML = `
+    <div class="selbar">
+      <span><b>${sel.length}</b> selected · showing ${rows.length} of ${state.list.length}</span>
+      <button class="ghost" data-ia="selall">${allOn ? 'Clear selection' : `Select all ${rows.length} shown`}</button>
+      <button data-ia="sendsel" ${!sel.length || state.busy ? 'disabled' : ''}>${state.busy ? 'Sending…' : `Send email to ${sel.length || ''} selected`}</button>
+    </div>
+    <div id="inv-progress"></div>
+    ${rows.length ? `<div class="tablewrap"><table class="items inv">
+      <thead><tr><th class="chk"><input type="checkbox" data-ia="pageall" ${slice.length && slice.every((p) => state.selected.has(p.id)) ? 'checked' : ''} aria-label="Select this page"></th>
+        <th>Name</th><th>Email</th><th>Email status</th><th>Last sent</th><th>Feedback</th><th></th></tr></thead>
+      <tbody>${slice.map((p) => `<tr>
+        <td class="chk"><input type="checkbox" data-id="${p.id}" ${state.selected.has(p.id) ? 'checked' : ''} aria-label="Select ${esc(p.name)}"></td>
+        <td data-label="Name"><b>${esc(p.name)}</b></td>
+        <td data-label="Email">${esc(p.email)}</td>
+        <td data-label="Email status">${statusBadge(p)}${p.send_count > 1 ? ` <small>×${p.send_count}</small>` : ''}</td>
+        <td data-label="Last sent">${fmt(p.sent_at)}</td>
+        <td data-label="Feedback">${p.responded_at ? `<span class="badge b-liked">Responded</span>` : `<span class="badge b-pending">Waiting</span>`}</td>
+        <td class="acts"><button class="ghost" data-ia="send1" data-id="${p.id}" ${state.busy ? 'disabled' : ''}>${p.email_status === 'pending' ? 'Send' : 'Resend'}</button><button class="ghost" data-ia="copy" data-id="${p.id}">Copy link</button><button class="ghost danger" data-ia="del" data-id="${p.id}">Remove</button></td>
+      </tr>`).join('')}</tbody></table></div>
+      <footer><button class="ghost" data-ia="prev" ${state.page <= 1 ? 'disabled' : ''}>Previous</button><span class="showing">Page ${state.page} of ${pages}</span><button class="ghost" data-ia="next" ${state.page >= pages ? 'disabled' : ''}>Next</button></footer>`
+      : '<div class="empty">No one matches this filter.</div>'}`;
+}
+
+/* ------------------------------------------------------------------ actions */
+async function load() {
+  const data = await api('/api/admin/invitees');
+  state.list = data.invitees;
+  state.meta = data;
+}
+
+async function upload() {
+  const f = $('inv-file').files[0];
+  if (!f) { $('inv-importout').innerHTML = '<div class="error">Choose a .csv or .xlsx file first.</div>'; return; }
+  $('inv-upload').disabled = true;
+  try {
+    const r = await api('/api/admin/invitees/import?filename=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await f.arrayBuffer() });
+    const list = (title, items, fn) => items.length ? `<details><summary>${title} (${items.length})</summary>${items.slice(0, 50).map(fn).join('<br>')}${items.length > 50 ? '<br>…' : ''}</details>` : '';
+    $('inv-importout').innerHTML = `<div class="ok"><b>${r.added}</b> new ${r.added === 1 ? 'person' : 'people'} added.
+      ${list('Skipped duplicates', r.duplicates, (d) => `Row ${d.line}: ${esc(d.email)} – ${esc(d.reason)}`)}
+      ${list('Skipped invalid rows', r.invalid, (d) => `Row ${d.line}: ${esc(d.raw)} – ${esc(d.reason)}`)}</div>`;
+    $('inv-file').value = '';
+    await load(); state.filter = 'all'; state.page = 1; renderList();
+  } catch (e) {
+    $('inv-importout').innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  } finally { $('inv-upload').disabled = false; }
+}
+
+async function send(ids) {
+  if (state.busy || !ids.length) return;
+  if (!state.meta.mailConfigured) return alert('Email is not configured on the server yet. See the notice at the top of the page.');
+  const noun = ids.length === 1 ? state.list.find((p) => p.id === ids[0])?.email : `${ids.length} people`;
+  if (!confirm(`Send the feedback invitation to ${noun}?`)) return;
+  const subject = $('inv-subject').value, message = $('inv-message').value;
+  state.busy = true; renderList();
+  let ok = 0; const failed = [];
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const part = ids.slice(i, i + BATCH);
+    $('inv-progress').innerHTML = `<div class="warn">Sending… ${Math.min(i, ids.length)} of ${ids.length} done</div>`;
+    try {
+      const { results } = await api('/api/admin/invitees/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part, subject, message }) });
+      for (const r of results) r.ok ? ok++ : failed.push(r);
+    } catch (e) {
+      for (const id of part) failed.push({ id, error: e.message });
+      if (/not configured/i.test(e.message)) break;
+    }
+  }
+  state.busy = false;
+  await load();
+  state.selected = new Set(failed.map((f) => f.id)); // leave only failures selected so they are easy to retry
+  renderList();
+  const who = (id) => esc(state.list.find((p) => p.id === id)?.email || id);
+  $('inv-progress').innerHTML = `<div class="${failed.length ? 'warn' : 'ok'}"><b>${ok}</b> sent${failed.length ? `, <b>${failed.length}</b> failed (still selected so you can retry)` : '.'}
+    ${failed.length ? `<details open><summary>Failures</summary>${failed.slice(0, 20).map((f) => `${who(f.id)} – ${esc(f.error)}`).join('<br>')}</details>` : ''}</div>`;
+}
+
+const find = (id) => state.list.find((p) => p.id === Number(id));
+
+app.addEventListener('click', async (e) => {
+  const pill = e.target.closest('[data-filter]');
+  if (pill) { state.filter = pill.dataset.filter; state.page = 1; return renderList(); }
+  const el = e.target.closest('[data-ia]');
+  if (!el || el.type === 'checkbox') return;
+  const { act, id } = el.dataset;
+  if (act === 'sample') {
+    e.preventDefault();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['name,email\nJane Doe,jane@example.com\nJohn Smith,john@example.com\n'], { type: 'text/csv' }));
+    a.download = 'glixify-user-list-sample.csv'; a.click(); URL.revokeObjectURL(a.href);
+  }
+  else if (act === 'upload') upload();
+  else if (act === 'refresh') { await load(); renderWarn(); renderList(); }
+  else if (act === 'resetmsg') { $('inv-subject').value = state.meta.defaults.subject; $('inv-message').value = state.meta.defaults.message; localStorage.removeItem(SAVED); }
+  else if (act === 'selall') {
+    const rows = visible();
+    if (rows.every((p) => state.selected.has(p.id))) rows.forEach((p) => state.selected.delete(p.id)); else rows.forEach((p) => state.selected.add(p.id));
+    renderList();
+  }
+  else if (act === 'sendsel') send([...state.selected].filter((i) => find(i)));
+  else if (act === 'send1') send([Number(id)]);
+  else if (act === 'copy') {
+    const link = find(id)?.link;
+    try { await navigator.clipboard.writeText(link); el.textContent = 'Copied ✓'; } catch { prompt('Copy this link:', link); }
+    setTimeout(() => { el.textContent = 'Copy link'; }, 1500);
+  }
+  else if (act === 'del') {
+    const p = find(id);
+    if (!confirm(`Remove ${p.name} (${p.email})? Their feedback link will stop working. Any feedback they already submitted is kept.`)) return;
+    try { await api('/api/admin/invitees/' + id, { method: 'DELETE' }); state.selected.delete(p.id); await load(); renderList(); } catch (err) { alert(err.message); }
+  }
+  else if (act === 'prev') { state.page--; renderList(); }
+  else if (act === 'next') { state.page++; renderList(); }
+});
+
+app.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.type !== 'checkbox') return;
+  if (t.dataset.ia === 'pageall') {
+    const rows = visible().slice((state.page - 1) * state.size, state.page * state.size);
+    rows.forEach((p) => (t.checked ? state.selected.add(p.id) : state.selected.delete(p.id)));
+  } else if (t.dataset.id) {
+    const id = Number(t.dataset.id);
+    t.checked ? state.selected.add(id) : state.selected.delete(id);
+  } else return;
+  renderList();
+});
+
+export async function start() {
+  try {
+    await load();
+    shell(); renderWarn(); renderList();
+  } catch (e) {
+    app.innerHTML = `<div class="error">${esc(e.message)}</div><footer><span></span><button onclick="location.reload()">Try again</button></footer>`;
+  }
+}
