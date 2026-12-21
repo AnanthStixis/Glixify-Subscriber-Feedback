@@ -45,8 +45,7 @@ function shell() {
 
     <div class="box">
       <h3>1. Upload your user list</h3>
-      <div class="sub">A <b>.csv</b> or <b>.xlsx</b> file with a <b>name</b> and an <b>email</b> column. Each person gets their own unique feedback link. People already in the list keep their existing link.
-        <a href="#" data-ia="sample">Download a sample file</a></div>
+      <div class="sub">Upload a <b>.csv</b> or <b>.xlsx</b> with <b>name</b> and <b>email</b> columns. <a href="#" data-ia="sample">Sample file</a></div>
       <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv"><button id="inv-upload" data-ia="upload">Upload</button></div>
       <div id="inv-importout"></div>
     </div>
