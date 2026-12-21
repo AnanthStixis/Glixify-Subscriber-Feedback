@@ -6,7 +6,7 @@ import { pool } from './db.js';
 import crypto from 'node:crypto';
 import { buildXlsx, buildPdf } from './export.js';
 import { parseUserList } from './importList.js';
-import { sendInvite, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
+import { sendInvite, render as renderMail, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
 
 const app = express();
 app.use(express.json({ limit: '200kb' }));
@@ -140,6 +140,12 @@ app.post('/api/admin/invitees/send', async (req, res) => {
     console.error(err);
     res.status(500).json({ error: 'Sending failed.' });
   }
+});
+
+// HTML preview of the invitation email, rendered with a sample recipient.
+app.post('/api/admin/invitees/preview', (req, res) => {
+  const { subject, message } = req.body || {};
+  res.json(renderMail(message, subject, { name: 'Jane Doe', token: 'SAMPLE-LINK' }));
 });
 
 app.get('/api/admin/responses', async (_req, res) => {

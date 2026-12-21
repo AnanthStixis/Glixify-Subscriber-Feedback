@@ -1,9 +1,10 @@
 const app = document.getElementById('invApp');
+const usersApp = document.getElementById('usersApp');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d) => (d ? new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '–');
 const BATCH = 20; // emails per request
 
-const state = { list: [], filter: 'all', search: '', selected: new Set(), page: 1, size: 25, meta: {}, busy: false };
+const state = { tpl: { subject: '', message: '' }, list: [], filter: 'all', search: '', selected: new Set(), page: 1, size: 25, meta: {}, busy: false };
 const SAVED = 'glixify.invite.template';
 
 const FILTERS = [
@@ -31,8 +32,12 @@ function visible() {
 }
 
 /* ------------------------------------------------------------------ shell (rendered once) */
+const tplSummary = () => `<b>Subject:</b> ${esc(state.tpl.subject)}<br><span class="tplprev">${esc(state.tpl.message).slice(0, 160)}…</span>`;
+
 function shell() {
-    const saved = JSON.parse(localStorage.getItem(SAVED) || 'null');
+  const saved = JSON.parse(localStorage.getItem(SAVED) || 'null');
+  state.tpl = { subject: saved?.subject ?? state.meta.defaults.subject, message: saved?.message ?? state.meta.defaults.message };
+
   app.innerHTML = `
     <div class="toolbar"><h1>Invitations</h1>
       <div class="actions"><button class="ghost" data-ia="refresh">Refresh</button></div></div>
@@ -47,29 +52,69 @@ function shell() {
     </div>
 
     <div class="box">
-      <h3>2. Email message</h3>
-      <div class="sub">Use <code>{{name}}</code> for the person's name and <code>{{link}}</code> for their unique feedback link.</div>
-      <label for="inv-subject">Subject</label><input class="text" id="inv-subject">
-      <label for="inv-message">Message</label><textarea id="inv-message" rows="10"></textarea>
-      <div class="row"><button class="ghost" data-ia="resetmsg">Reset to default</button></div>
+      <h3>2. Email template</h3>
+      <div class="sub">This is the email each person receives, with their own unique link.</div>
+      <div class="tplsum" id="inv-tplsum">${tplSummary()}</div>
+      <div class="row"><button data-ia="tpl">Edit email template</button><button class="ghost" data-ia="preview">Preview email</button></div>
     </div>
+    <div class="sub">Uploaded your list? Go to the <a href="#users">Users</a> tab to choose recipients and send.</div>`;
 
-    <h2 class="sec">3. Choose recipients and send</h2>
+  usersApp.innerHTML = `
+    <div class="toolbar"><h1>Users</h1>
+      <div class="actions"><button class="ghost" data-ia="tpl">Email template</button><button class="ghost" data-ia="refresh">Refresh</button></div></div>
+    <div id="inv-mailwarn2"></div>
     <div class="filters">
       <div class="pills" id="inv-pills">${FILTERS.map(([k, l]) => `<button class="pill" data-filter="${k}">${l}</button>`).join('')}</div>
       <input class="text search" id="inv-search" placeholder="Search name or email…">
     </div>
     <div id="inv-list"></div>`;
   $('inv-search').addEventListener('input', (e) => { state.search = e.target.value; state.page = 1; renderList(); });
-  $('inv-subject').value = saved?.subject ?? state.meta.defaults.subject;
-  $('inv-message').value = saved?.message ?? state.meta.defaults.message;
-  for (const id of ['subject', 'message']) $('inv-' + id).addEventListener('input', () =>
-    localStorage.setItem(SAVED, JSON.stringify({ subject: $('inv-subject').value, message: $('inv-message').value })));
+}
+
+const saveTpl = () => localStorage.setItem(SAVED, JSON.stringify(state.tpl));
+
+function templateDialog() {
+  const el = showDialog(`<div class="tpl">
+    <h3>Email template</h3>
+    <p>Use <code>{{name}}</code> for the person's name and <code>{{link}}</code> for their unique feedback link (shown as a button).</p>
+    <label for="tpl-subject">Subject</label><input class="text" id="tpl-subject" value="${esc(state.tpl.subject)}">
+    <label for="tpl-message">Message</label><textarea id="tpl-message" rows="10">${esc(state.tpl.message)}</textarea>
+    <div class="btns"><button class="ghost" data-d="reset">Reset to default</button><button class="ghost" data-d="preview">Preview</button><button class="ghost" data-d="no">Cancel</button><button data-d="save">Save</button></div></div>`);
+  el.firstElementChild.classList.add('wide');
+  const read = () => ({ subject: $('tpl-subject').value, message: $('tpl-message').value });
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { document.removeEventListener('keydown', onKey); closeDialog(); };
+  document.addEventListener('keydown', onKey);
+  el.addEventListener('click', (e) => {
+    if (e.target === el) return close();
+    const d = e.target.closest('[data-d]')?.dataset.d;
+    if (d === 'no') close();
+    else if (d === 'reset') { $('tpl-subject').value = state.meta.defaults.subject; $('tpl-message').value = state.meta.defaults.message; }
+    else if (d === 'preview') { const t = read(); close(); previewDialog(t, () => templateDialog()); }
+    else if (d === 'save') { state.tpl = read(); saveTpl(); if ($('inv-tplsum')) $('inv-tplsum').innerHTML = tplSummary(); close(); }
+  });
+}
+
+async function previewDialog(tpl = state.tpl, back) {
+  const el = showDialog('<h3>Loading preview…</h3>');
+  const done = () => { document.removeEventListener('keydown', onKey); closeDialog(); back?.(); };
+  const onKey = (e) => { if (e.key === 'Escape') done(); };
+  document.addEventListener('keydown', onKey);
+  let m;
+  try { m = await api('/api/admin/invitees/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tpl) }); }
+  catch (e) { el.firstElementChild.innerHTML = `<h3>Preview failed</h3><p>${esc(e.message)}</p><div class="btns"><button data-d="x">Close</button></div>`; el.onclick = (ev) => { if (ev.target.closest('[data-d]') || ev.target === el) done(); }; return; }
+  el.firstElementChild.classList.add('wide');
+  el.firstElementChild.innerHTML = `<h3>Email preview</h3><p><b>Subject:</b> ${esc(m.subject)}</p>
+    <iframe class="mailprev" sandbox="" title="Email preview"></iframe>
+    <div class="btns"><button data-d="x" data-autofocus>${back ? 'Back to editing' : 'Close'}</button></div>`;
+  el.querySelector('iframe').srcdoc = m.html;
+  el.onclick = (ev) => { if (ev.target.closest('[data-d]') || ev.target === el) done(); };
 }
 
 function renderWarn() {
-  $('inv-mailwarn').innerHTML = state.meta.mailConfigured ? '' :
+  const html = state.meta.mailConfigured ? '' :
     `<div class="warn"><b>Email is not set up on the server yet.</b> Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM to the server <code>.env</code> and restart. Until then you can still upload the list and copy each person's link.</div>`;
+  $('inv-mailwarn').innerHTML = html; $('inv-mailwarn2').innerHTML = html;
 }
 
 /* ------------------------------------------------------------------ list */
@@ -78,7 +123,7 @@ const statusBadge = (p) => `<span class="badge b-${p.email_status}" ${p.last_err
 function renderList() {
   const rows = visible();
   document.querySelectorAll('#inv-pills .pill').forEach((b) => b.classList.toggle('on', b.dataset.filter === state.filter));
-  if (!state.list.length) { $('inv-list').innerHTML = '<div class="empty">No one yet. Upload a user list above to get started.</div>'; return; }
+  if (!state.list.length) { $('inv-list').innerHTML = '<div class="empty">No one yet. Upload a user list in the Invitations tab to get started.</div>'; return; }
   const pages = Math.max(1, Math.ceil(rows.length / state.size));
   state.page = Math.min(Math.max(1, state.page), pages);
   const slice = rows.slice((state.page - 1) * state.size, state.page * state.size);
@@ -166,7 +211,7 @@ async function send(ids) {
   const go = await askDialog(`<h3>Send invitation emails?</h3><div class="count">${total} <small>recipient${total === 1 ? '' : 's'}</small></div><p>${one || 'Each person receives their own unique feedback link.'}</p>`, `Send ${total === 1 ? 'email' : 'to ' + total}`);
   if (!go) return;
 
-  const subject = $('inv-subject').value, message = $('inv-message').value;
+  const { subject, message } = state.tpl;
   state.busy = true; renderList();
   let ok = 0; const failed = [];
   const draw = () => {
@@ -203,7 +248,8 @@ async function send(ids) {
 
 const find = (id) => state.list.find((p) => p.id === Number(id));
 
-app.addEventListener('click', async (e) => {
+for (const root of [app, usersApp]) root.addEventListener('click', onClick);
+async function onClick(e) {
   const pill = e.target.closest('[data-filter]');
   if (pill) { state.filter = pill.dataset.filter; state.page = 1; return renderList(); }
   const el = e.target.closest('[data-ia]');
@@ -217,7 +263,8 @@ app.addEventListener('click', async (e) => {
   }
   else if (act === 'upload') upload();
   else if (act === 'refresh') { await load(); renderWarn(); renderList(); }
-  else if (act === 'resetmsg') { $('inv-subject').value = state.meta.defaults.subject; $('inv-message').value = state.meta.defaults.message; localStorage.removeItem(SAVED); }
+  else if (act === 'tpl') templateDialog();
+  else if (act === 'preview') previewDialog();
   else if (act === 'selall') {
     const rows = visible();
     if (rows.every((p) => state.selected.has(p.id))) rows.forEach((p) => state.selected.delete(p.id)); else rows.forEach((p) => state.selected.add(p.id));
@@ -237,9 +284,9 @@ app.addEventListener('click', async (e) => {
   }
   else if (act === 'prev') { state.page--; renderList(); }
   else if (act === 'next') { state.page++; renderList(); }
-});
+}
 
-app.addEventListener('change', (e) => {
+usersApp.addEventListener('change', (e) => {
   const t = e.target;
   if (t.type !== 'checkbox') return;
   if (t.dataset.ia === 'pageall') {
@@ -257,6 +304,6 @@ export async function start() {
     await load();
     shell(); renderWarn(); renderList();
   } catch (e) {
-    app.innerHTML = `<div class="error">${esc(e.message)}</div><footer><span></span><button onclick="location.reload()">Try again</button></footer>`;
+    app.innerHTML = usersApp.innerHTML = `<div class="error">${esc(e.message)}</div><footer><span></span><button onclick="location.reload()">Try again</button></footer>`;
   }
 }
