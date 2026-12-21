@@ -6,7 +6,7 @@ import { pool } from './db.js';
 import crypto from 'node:crypto';
 import { buildXlsx, buildPdf } from './export.js';
 import { parseUserList, readRows, inspect, listSheets, EMAIL_RE } from './importList.js';
-import { sendInvite, render as renderMail, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
+import { sendInvite, render as renderMail, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE, TEMPLATES } from './mailer.js';
 
 const app = express();
 app.use(express.json({ limit: '200kb' }));
@@ -68,7 +68,7 @@ app.get('/api/admin/invitees', async (_req, res) => {
   try {
     const { rows } = await pool.query(`SELECT ${INVITEE_COLS} FROM invitees i ORDER BY i.created_at DESC, i.id DESC`);
     res.json({
-      mailConfigured: mailConfigured(), baseUrl: baseUrl(), defaults: { subject: DEFAULT_SUBJECT, message: DEFAULT_MESSAGE },
+      mailConfigured: mailConfigured(), baseUrl: baseUrl(), defaults: { subject: DEFAULT_SUBJECT, message: DEFAULT_MESSAGE }, templates: TEMPLATES,
       invitees: rows.map(({ token, ...r }) => ({ ...r, link: linkFor(token) })),
     });
   } catch (err) {
@@ -169,7 +169,7 @@ app.delete('/api/admin/invitees/:id', async (req, res) => {
 
 // Send invitation emails to the given invitee ids (the page sends them in batches of a few dozen).
 app.post('/api/admin/invitees/send', async (req, res) => {
-  const { ids, subject, message } = req.body || {};
+  const { ids, subject, message, template } = req.body || {};
   if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'Select at least one person.' });
   if (ids.length > 50) return res.status(400).json({ error: 'Send at most 50 emails per request.' });
   if (!mailConfigured()) return res.status(400).json({ error: 'Email is not configured on the server (SMTP_* and MAIL_FROM in .env).' });
@@ -178,7 +178,7 @@ app.post('/api/admin/invitees/send', async (req, res) => {
     const results = [];
     const sendOne = async (p) => {
       try {
-        await sendInvite(p, subject, message);
+        await sendInvite(p, subject, message, template);
         await pool.query("UPDATE invitees SET email_status='sent', sent_at=now(), send_count=send_count+1, last_error=NULL WHERE id=$1", [p.id]);
         results.push({ id: p.id, ok: true });
       } catch (err) {
@@ -196,8 +196,8 @@ app.post('/api/admin/invitees/send', async (req, res) => {
 
 // HTML preview of the invitation email, rendered with a sample recipient.
 app.post('/api/admin/invitees/preview', (req, res) => {
-  const { subject, message } = req.body || {};
-  res.json(renderMail(message, subject, { name: 'Jane Doe', token: 'SAMPLE-LINK' }));
+  const { subject, message, template } = req.body || {};
+  res.json(renderMail(message, subject, { name: 'Jane Doe', token: 'SAMPLE-LINK' }, template));
 });
 
 app.get('/api/admin/responses', async (_req, res) => {

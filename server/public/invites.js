@@ -32,11 +32,18 @@ function visible() {
 }
 
 /* ------------------------------------------------------------------ shell (rendered once) */
-const tplSummary = () => `<b>Subject:</b> ${esc(state.tpl.subject)}<br><span class="tplprev">${esc(state.tpl.message).slice(0, 160)}…</span>`;
+const tplInfo = (id = state.tpl.template) => state.meta.templates.find((t) => t.id === id) || state.meta.templates[0];
+const tplSummary = () => `<b>Template:</b> ${esc(tplInfo().label)}<br><b>Subject:</b> ${esc(state.tpl.subject)}<br><span class="tplprev">${tplInfo().editable ? `${esc(state.tpl.message).slice(0, 160)}…` : 'Designed email with fixed content. Only the subject can be changed.'}</span>`;
 
 function shell() {
   const saved = JSON.parse(localStorage.getItem(SAVED) || 'null');
-  state.tpl = { subject: saved?.subject ?? state.meta.defaults.subject, message: saved?.message ?? state.meta.defaults.message };
+  // Older versions saved the old default wording in this browser; drop those retired lines (the email design now adds the sign-off itself).
+  if (saved?.message) {
+    const clean = saved.message.replace(/\n*This link is unique to you, so please do not forward it\.[ \t]*/g, '').replace(/\n*Thank you,\s*\n\s*Team Glixify\s*$/i, '').trimEnd();
+    if (clean !== saved.message) { saved.message = clean; localStorage.setItem(SAVED, JSON.stringify(saved)); }
+  }
+  const sel = state.meta.templates.some((t) => t.id === saved?.template) ? saved.template : 'invite';
+  state.tpl = { template: sel, subject: saved?.subject ?? state.meta.defaults.subject, message: saved?.message ?? state.meta.defaults.message };
 
   app.innerHTML = `
     <div class="toolbar"><h1>Invitations</h1>
@@ -72,24 +79,35 @@ function shell() {
 
 const saveTpl = () => localStorage.setItem(SAVED, JSON.stringify(state.tpl));
 
-function templateDialog() {
+function templateDialog(draft = state.tpl) {
+  const T = state.meta.templates;
   const el = showDialog(`<div class="tpl">
     <h3>Email template</h3>
-    <p>Use <code>{{name}}</code> for the person's name and <code>{{link}}</code> for their unique feedback link (shown as a button).</p>
-    <label for="tpl-subject">Subject</label><input class="text" id="tpl-subject" value="${esc(state.tpl.subject)}">
-    <label for="tpl-message">Message</label><textarea id="tpl-message" rows="10">${esc(state.tpl.message)}</textarea>
+    <label for="tpl-pick">Template</label>
+    <select class="text" id="tpl-pick">${T.map((t) => `<option value="${t.id}" ${t.id === draft.template ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
+    <label for="tpl-subject">Subject</label><input class="text" id="tpl-subject" value="${esc(draft.subject)}">
+    <div id="tpl-body"><p>Use <code>{{name}}</code> for the person's name and <code>{{link}}</code> for their unique feedback link (shown as a button).</p>
+      <label for="tpl-message">Message</label><textarea id="tpl-message" rows="10">${esc(draft.message)}</textarea></div>
+    <p id="tpl-fixed" hidden>This is a fully designed email, so only the subject can be changed. <code>{{name}}</code> works in the subject too.</p>
     <div class="btns"><button class="ghost" data-d="reset">Reset to default</button><button class="ghost" data-d="preview">Preview</button><button class="ghost" data-d="no">Cancel</button><button data-d="save">Save</button></div></div>`);
   el.firstElementChild.classList.add('wide');
-  const read = () => ({ subject: $('tpl-subject').value, message: $('tpl-message').value });
+  const read = () => ({ template: $('tpl-pick').value, subject: $('tpl-subject').value, message: $('tpl-message').value });
+  const showBody = () => { const ed = tplInfo($('tpl-pick').value).editable; $('tpl-body').hidden = !ed; $('tpl-fixed').hidden = ed; };
+  showBody();
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const close = () => { document.removeEventListener('keydown', onKey); closeDialog(); };
   document.addEventListener('keydown', onKey);
+  el.addEventListener('change', (e) => {
+    if (e.target.id !== 'tpl-pick') return;
+    const t = tplInfo(e.target.value); // switching design loads that design's default text
+    $('tpl-subject').value = t.subject; $('tpl-message').value = t.message || state.meta.defaults.message; showBody();
+  });
   el.addEventListener('click', (e) => {
     if (e.target === el) return close();
     const d = e.target.closest('[data-d]')?.dataset.d;
     if (d === 'no') close();
-    else if (d === 'reset') { $('tpl-subject').value = state.meta.defaults.subject; $('tpl-message').value = state.meta.defaults.message; }
-    else if (d === 'preview') { const t = read(); close(); previewDialog(t, () => templateDialog()); }
+    else if (d === 'reset') { const t = tplInfo($('tpl-pick').value); $('tpl-subject').value = t.subject; $('tpl-message').value = t.message || state.meta.defaults.message; }
+    else if (d === 'preview') { const t = read(); close(); previewDialog(t, () => templateDialog(t)); }
     else if (d === 'save') { state.tpl = read(); saveTpl(); if ($('inv-tplsum')) $('inv-tplsum').innerHTML = tplSummary(); close(); }
   });
 }
@@ -291,7 +309,7 @@ async function send(ids, skipConfirm = false) {
   const go = skipConfirm || await askDialog(`<h3>Send invitation emails?</h3><div class="count">${total} <small>recipient${total === 1 ? '' : 's'}</small></div><p>${one || 'Each person receives their own unique feedback link.'}</p>`, `Send ${total === 1 ? 'email' : 'to ' + total}`);
   if (!go) return;
 
-  const { subject, message } = state.tpl;
+  const { subject, message, template } = state.tpl;
   state.busy = true; renderList();
   let ok = 0; const failed = [];
   const draw = () => {
@@ -305,7 +323,7 @@ async function send(ids, skipConfirm = false) {
   for (let i = 0; i < ids.length; i += BATCH) {
     const part = ids.slice(i, i + BATCH);
     try {
-      const { results } = await api('/api/admin/invitees/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part, subject, message }) });
+      const { results } = await api('/api/admin/invitees/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: part, subject, message, template }) });
       for (const r of results) r.ok ? ok++ : failed.push(r);
     } catch (e) {
       for (const id of part) failed.push({ id, error: e.message });

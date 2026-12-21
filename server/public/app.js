@@ -4,7 +4,7 @@ const token = new URLSearchParams(location.search).get('t') || '';
 const app = document.getElementById('app');
 const total = sections.length;
 
-const state = { step: 0, invite: null, fatal: '', answers: {}, error: '', busy: false, done: false };
+const state = { step: 1, invite: null, fatal: '', answers: {}, error: '', busy: false, done: false };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const A = (k) => state.answers[k];
@@ -65,25 +65,19 @@ function render() {
     return;
   }
   const { step } = state;
-  const body = step === 0
-    ? `<section>
-        <p class="intro">Thank you for being part of Glixify. We'd like to understand your experience, the value you received, and why you chose not to renew. Your feedback will help us improve our technology, clinical support, personalised recommendations and subscription offerings.</p>
-        <h2>Hello, ${esc(state.invite.name)}</h2>
-        <p class="sub">Your answers are linked to your personal invitation. Press <b>Start</b> when you are ready.</p>
-      </section>`
-    : `<section><h2>${esc(sections[step - 1].title)}</h2>${sections[step - 1].questions.map(question).join('')}</section>`;
+  const body = `<section><h2>${esc(sections[step - 1].title)}</h2>${sections[step - 1].questions.map(question).join('')}</section>`;
 
   app.innerHTML = `
     <div class="progress">
-      <div class="meta"><span>Metabolic Health Management Platform · about 5–7 minutes</span><b>${step === 0 ? 'Welcome' : `Section ${step} of ${total}`}</b></div>
-      <div class="bar"><div style="width:${(step / total) * 100}%"></div></div>
+      <div class="meta"><span>Metabolic Health Management Platform · about 5–7 minutes</span><b>Section ${step} of ${total}</b></div>
+      <div class="bar"><div style="width:${((step - 1) / total) * 100}%"></div></div>
     </div>
     ${body}
     ${state.error ? `<div class="error">${esc(state.error)}</div>` : ''}
     <footer>
-      ${step > 0 ? '<button class="ghost" data-act="back">Back</button>' : '<span></span>'}
+      ${step > 1 ? '<button class="ghost" data-act="back">Back</button>' : '<span></span>'}
       ${step < total
-        ? `<button data-act="next">${step === 0 ? 'Start' : 'Next'}</button>`
+        ? `<button data-act="next">Next</button>`
         : `<button data-act="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Submitting…' : 'Submit'}</button>`}
     </footer>`;
 }
