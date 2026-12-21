@@ -7,7 +7,7 @@ const score = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n 
 const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
 const fmtDate = (d) => new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-const state = { all: null, range: 'all', from: '', to: '', search: '', error: '', page: 1, size: 15 };
+const state = { all: null, range: 'all', from: '', to: '', search: '', overall: 'all', rejoin: 'all', contact: 'all', error: '', page: 1, size: 15 };
 
 /* ------------------------------------------------------------------ filtering */
 function bounds() {
@@ -31,12 +31,22 @@ function filtered() {
     if (a && t < a) return false;
     if (b && t > b) return false;
     if (s && !(`${r.name} ${r.email}`.toLowerCase().includes(s))) return false;
+    if (state.overall !== 'all' && String(score(r.answers.q2) ?? 'none') !== state.overall) return false;
+    if (state.rejoin !== 'all' && rejoinOf(r) !== state.rejoin) return false;
+    if (state.contact !== 'all' && (r.answers.q12 || 'none') !== state.contact) return false;
     return true;
   });
 }
 
 /* ------------------------------------------------------------------ summary */
 const LIKE = { liked: 'Liked it', avg: 'Average', not: 'Did not like' };
+const noNum = (v) => String(v).replace(/^\s*\d+\s*[–-]\s*/, '');
+const rejoinOf = (r) => { const v = r.answers.q9; return !v ? 'none' : v === 'No' ? 'No' : v.startsWith('Maybe') ? 'Maybe' : 'Yes'; };
+const STATUS = [
+  ['overall', 'Overall', [['all', 'All'], ...allQuestions.find((q) => q.id === 'q2').options.map((o) => [String(score(o)), noNum(o)]), ['none', 'Not rated']]],
+  ['rejoin', 'Would rejoin', [['all', 'All'], ['Yes', 'Yes'], ['Maybe', 'Maybe'], ['No', 'No'], ['none', 'Not answered']]],
+  ['contact', 'OK to contact', [['all', 'All'], ['Yes', 'Yes'], ['No', 'No'], ['none', 'Not answered']]],
+];
 const likeOf = (r) => { const s = score(r.answers.q2); return s == null ? null : s >= 3 ? 'liked' : s === 2 ? 'avg' : 'not'; };
 
 function summary(rows) {
@@ -73,7 +83,7 @@ function table(all) {
   state.page = Math.min(Math.max(1, state.page), pages);
   const start = (state.page - 1) * state.size;
   const rows = all.slice(start, start + state.size);
-  const likeBadge = (r) => { const k = likeOf(r); return k ? badge('b-' + k, `${LIKE[k]} · ${score(r.answers.q2)}/4`) : '–'; };
+  const likeBadge = (r) => { const k = likeOf(r); return k ? badge('b-' + k, noNum(r.answers.q2)) : '–'; };
   const rejoin = (v) => (!v ? '–' : v === 'No' ? badge('b-not', 'No') : v.startsWith('Maybe') ? badge('b-avg', 'Maybe') : badge('b-liked', 'Yes'));
   return `<h2 class="sec" id="resp">Responses <small>${all.length} · click a row to see all answers</small></h2>
     <div class="tablewrap"><table class="items">
@@ -171,6 +181,7 @@ function filterLabel() {
   const names = { today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' };
   let l = state.range === 'custom' ? `Custom ${state.from || '…'} to ${state.to || '…'}` : names[state.range];
   if (state.search.trim()) l += ` · search "${state.search.trim()}"`;
+  for (const [k, name, opts] of STATUS) if (state[k] !== 'all') l += ` · ${name}: ${opts.find((o) => o[0] === state[k])[1]}`;
   return l;
 }
 
@@ -229,6 +240,11 @@ function renderShell() {
       <div class="custom" id="custom"><label>From <input type="date" id="from"></label><label>To <input type="date" id="to"></label></div>
       <input class="text search" id="search" placeholder="Search name or email…" value="${esc(state.search)}">
     </div>
+    <div class="filters statusf">
+      <b>Status</b>
+      ${STATUS.map(([k, name, opts]) => `<label>${name} <select data-status="${k}">${opts.map(([v, l]) => `<option value="${v}" ${state[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
+      <button class="ghost" data-act="clearstatus" id="clearstatus">Clear</button>
+    </div>
     <div class="showing" id="showing"></div>
     <div id="out"></div>`;
   document.getElementById('from').value = state.from;
@@ -239,6 +255,7 @@ function renderShell() {
 function update() {
   document.querySelectorAll('.pill').forEach((p) => p.classList.toggle('on', p.dataset.range === state.range));
   document.getElementById('custom').hidden = state.range !== 'custom';
+  document.getElementById('clearstatus').hidden = STATUS.every(([k]) => state[k] === 'all');
   const rows = filtered();
   const [a, b] = bounds();
   const span = a || b ? ` · ${a ? a.toLocaleDateString() : '…'} → ${b ? b.toLocaleDateString() : 'now'}` : '';
@@ -266,6 +283,7 @@ document.addEventListener('click', (e) => {
   const act = t.closest('[data-act]')?.dataset.act;
   if (act === 'refresh') return load();
   if (act === 'close') return closeDrawer();
+  if (act === 'clearstatus') { STATUS.forEach(([k]) => { state[k] = 'all'; }); document.querySelectorAll('[data-status]').forEach((x) => { x.value = 'all'; }); state.page = 1; return update(); }
   const fmt = t.closest('[data-fmt]')?.dataset.fmt;
   if (fmt) { document.getElementById('dl').open = false; return download(fmt); }
   if (!t.closest('#dl')) { const d = document.getElementById('dl'); if (d) d.open = false; }
@@ -284,6 +302,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'search') { state.search = e.target.value; state.page = 1; update(); }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.dataset.status) { state[e.target.dataset.status] = e.target.value; state.page = 1; update(); }
   if (e.target.id === 'size') { state.size = Number(e.target.value); state.page = 1; update(); }
   if (e.target.id === 'from') { state.from = e.target.value; state.page = 1; update(); }
   if (e.target.id === 'to') { state.to = e.target.value; state.page = 1; update(); }
