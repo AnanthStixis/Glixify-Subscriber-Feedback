@@ -181,7 +181,7 @@ let overlay;
 function showDialog(html) {
   overlay?.remove();
   overlay = document.createElement('div');
-  overlay.className = 'overlay';
+  overlay.className = 'dlg-overlay';
   overlay.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(overlay);
   overlay.querySelector('[data-autofocus]')?.focus();
