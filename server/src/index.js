@@ -5,7 +5,7 @@ import 'dotenv/config';
 import { pool } from './db.js';
 import crypto from 'node:crypto';
 import { buildXlsx, buildPdf } from './export.js';
-import { parseUserList, readRows, inspect, listSheets } from './importList.js';
+import { parseUserList, readRows, inspect, listSheets, EMAIL_RE } from './importList.js';
 import { sendInvite, render as renderMail, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
 
 const app = express();
@@ -124,6 +124,23 @@ app.post('/api/admin/invitees/import', express.raw({ type: '*/*', limit: '5mb' }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Import failed.' });
+  }
+});
+
+// Add one person by hand (name + email).
+app.post('/api/admin/invitees', async (req, res) => {
+  const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 200);
+  const email = String(req.body?.email ?? '').trim().slice(0, 200);
+  if (!name) return res.status(400).json({ error: 'Enter a name.' });
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  try {
+    const token = crypto.randomBytes(18).toString('base64url');
+    const { rows } = await pool.query('INSERT INTO invitees (name, email, token) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id', [name, email, token]);
+    if (!rows.length) return res.status(409).json({ error: `${email} is already in the list.` });
+    res.status(201).json({ id: rows[0].id });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Database error.' });
   }
 });
 

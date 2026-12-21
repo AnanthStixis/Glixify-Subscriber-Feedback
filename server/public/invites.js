@@ -46,7 +46,7 @@ function shell() {
     <div class="box">
       <h3>1. Upload your user list</h3>
       <div class="sub">Upload a <b>.csv</b> or <b>.xlsx</b> with a name and an email column. <a href="#" data-ia="sample">Sample file</a></div>
-      <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv" hidden><button id="inv-upload" data-ia="upload">Upload</button></div>
+      <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv" hidden><button id="inv-upload" data-ia="upload">Upload</button><button class="ghost" data-ia="add">+ Add one person</button></div>
       <div id="inv-importout"></div>
     </div>
 
@@ -60,7 +60,7 @@ function shell() {
 
   usersApp.innerHTML = `
     <div class="toolbar"><h1>Users</h1>
-      <div class="actions"><button class="ghost" data-ia="tpl">Email template</button><button class="ghost" data-ia="refresh">Refresh</button></div></div>
+      <div class="actions"><button data-ia="add">+ Add person</button><button class="ghost" data-ia="tpl">Email template</button><button class="ghost" data-ia="refresh">Refresh</button></div></div>
     <div id="inv-mailwarn2"></div>
     <div class="filters">
       <div class="pills" id="inv-pills">${FILTERS.map(([k, l]) => `<button class="pill" data-filter="${k}">${l}</button>`).join('')}</div>
@@ -283,12 +283,12 @@ function infoDialog(html) {
   el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
 }
 
-async function send(ids) {
+async function send(ids, skipConfirm = false) {
   if (state.busy || !ids.length) return;
   if (!state.meta.mailConfigured) return infoDialog('<h3>Email is not set up</h3><p>Add the SMTP settings to the server <code>.env</code> and restart. See the notice at the top of this page.</p>');
   const total = ids.length;
   const one = total === 1 ? esc(state.list.find((p) => p.id === ids[0])?.email) : '';
-  const go = await askDialog(`<h3>Send invitation emails?</h3><div class="count">${total} <small>recipient${total === 1 ? '' : 's'}</small></div><p>${one || 'Each person receives their own unique feedback link.'}</p>`, `Send ${total === 1 ? 'email' : 'to ' + total}`);
+  const go = skipConfirm || await askDialog(`<h3>Send invitation emails?</h3><div class="count">${total} <small>recipient${total === 1 ? '' : 's'}</small></div><p>${one || 'Each person receives their own unique feedback link.'}</p>`, `Send ${total === 1 ? 'email' : 'to ' + total}`);
   if (!go) return;
 
   const { subject, message } = state.tpl;
@@ -326,6 +326,35 @@ async function send(ids) {
   el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
 }
 
+// Popup: add a single person by hand, optionally emailing them straight away.
+function addDialog() {
+  const el = showDialog(`<div class="map"><h3>Add a person</h3>
+    <label for="add-name">Name</label><input class="text" id="add-name" autocomplete="off" data-autofocus>
+    <label for="add-email">Email</label><input class="text" id="add-email" type="email" autocomplete="off">
+    <label class="chip" style="margin-top:14px"><input type="checkbox" id="add-send" checked> Send the invitation email now</label>
+    <div class="error" id="add-err" hidden></div>
+    <div class="btns"><button class="ghost" data-d="no">Cancel</button><button data-d="go" id="add-go">Add</button></div></div>`);
+  el.firstElementChild.classList.add('wide');
+  const onKey = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'Enter') submit(); };
+  const close = () => { document.removeEventListener('keydown', onKey); closeDialog(); };
+  document.addEventListener('keydown', onKey);
+  const sync = () => { $('add-go').textContent = $('add-send').checked ? 'Add & send email' : 'Add'; };
+  const submit = async () => {
+    const err = $('add-err'); err.hidden = true;
+    $('add-go').disabled = true;
+    const sendNow = $('add-send').checked;
+    try {
+      const { id } = await api('/api/admin/invitees', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('add-name').value, email: $('add-email').value }) });
+      close();
+      await load(); state.filter = 'all'; state.search = ''; state.page = 1; renderList();
+      if (sendNow) await send([id], true);
+    } catch (e) { err.textContent = e.message; err.hidden = false; $('add-go').disabled = false; }
+  };
+  sync();
+  el.addEventListener('change', sync);
+  el.addEventListener('click', (e) => { const d = e.target.closest('[data-d]')?.dataset.d; if (d === 'go') submit(); else if (d === 'no' || e.target === el) close(); });
+}
+
 const find = (id) => state.list.find((p) => p.id === Number(id));
 
 for (const root of [app, usersApp]) root.addEventListener('click', onClick);
@@ -344,6 +373,7 @@ async function onClick(e) {
   else if (act === 'upload') $('inv-file').click();
   else if (act === 'refresh') { await load(); renderWarn(); renderList(); }
   else if (act === 'tpl') templateDialog();
+  else if (act === 'add') addDialog();
   else if (act === 'preview') previewDialog();
   else if (act === 'selall') {
     const rows = visible();
