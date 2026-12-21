@@ -5,7 +5,7 @@ import 'dotenv/config';
 import { pool } from './db.js';
 import crypto from 'node:crypto';
 import { buildXlsx, buildPdf } from './export.js';
-import { parseUserList } from './importList.js';
+import { parseUserList, readRows, inspect, listSheets } from './importList.js';
 import { sendInvite, render as renderMail, linkFor, mailConfigured, baseUrl, DEFAULT_SUBJECT, DEFAULT_MESSAGE } from './mailer.js';
 
 const app = express();
@@ -78,11 +78,33 @@ app.get('/api/admin/invitees', async (_req, res) => {
 });
 
 // Upload a .csv / .xlsx of name + email. Existing emails are left untouched (same link is kept).
+// Step 1 of an upload: which sheets does the workbook have? (empty list for a .csv)
+app.post('/api/admin/invitees/sheets', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'The file is empty. Please upload a .csv or .xlsx file.' });
+  try {
+    res.json({ sheets: await listSheets(req.body, String(req.query.filename || '')) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Step 2 of an upload: read the file and report its columns so the admin can map name / email.
+app.post('/api/admin/invitees/columns', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'The file is empty. Please upload a .csv or .xlsx file.' });
+  try {
+    res.json(inspect(await readRows(req.body, String(req.query.filename || ''), Number(req.query.sheet) || 0), req.query.header === undefined ? undefined : Number(req.query.header)));
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Could not read the file.' });
+  }
+});
+
 app.post('/api/admin/invitees/import', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'The file is empty. Please upload a .csv or .xlsx file with name and email columns.' });
   let parsed;
   try {
-    parsed = await parseUserList(req.body, String(req.query.filename || ''));
+    const emailCol = req.query.email === undefined ? undefined : Number(req.query.email);
+    const nameCols = String(req.query.name || '').split(',').filter((x) => x !== '').map(Number).filter(Number.isInteger);
+    parsed = await parseUserList(req.body, String(req.query.filename || ''), emailCol === undefined ? undefined : { emailCol, nameCols, header: req.query.header === undefined ? undefined : Number(req.query.header) }, Number(req.query.sheet) || 0);
   } catch (err) {
     return res.status(400).json({ error: err.message || 'Could not read the file.' });
   }
@@ -102,6 +124,19 @@ app.post('/api/admin/invitees/import', express.raw({ type: '*/*', limit: '5mb' }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Import failed.' });
+  }
+});
+
+// Remove several people at once. Feedback they already submitted is kept (invitee_id is just unlinked).
+app.post('/api/admin/invitees/delete', async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : [];
+  if (!ids.length) return res.status(400).json({ error: 'Select at least one person.' });
+  try {
+    const { rowCount } = await pool.query('DELETE FROM invitees WHERE id = ANY($1::int[])', [ids]);
+    res.json({ removed: rowCount });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Database error.' });
   }
 });
 

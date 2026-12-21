@@ -45,8 +45,8 @@ function shell() {
 
     <div class="box">
       <h3>1. Upload your user list</h3>
-      <div class="sub">Upload a <b>.csv</b> or <b>.xlsx</b> with <b>name</b> and <b>email</b> columns. <a href="#" data-ia="sample">Sample file</a></div>
-      <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv"><button id="inv-upload" data-ia="upload">Upload</button></div>
+      <div class="sub">Upload a <b>.csv</b> or <b>.xlsx</b> with a name and an email column. <a href="#" data-ia="sample">Sample file</a></div>
+      <div class="row"><input type="file" id="inv-file" accept=".csv,.xlsx,text/csv" hidden><button id="inv-upload" data-ia="upload">Upload</button></div>
       <div id="inv-importout"></div>
     </div>
 
@@ -133,6 +133,7 @@ function renderList() {
     <div class="selbar">
       <span><b>${sel.length}</b> selected · showing ${rows.length} of ${state.list.length}</span>
       <button class="ghost" data-ia="selall">${allOn ? 'Clear selection' : `Select all ${rows.length} shown`}</button>
+ <button class="ghost danger" data-ia="delsel" ${!sel.length || state.busy ? 'disabled' : ''}>Remove ${sel.length || ''} selected</button>
       <button data-ia="sendsel" ${!sel.length || state.busy ? 'disabled' : ''}>${state.busy ? 'Sending…' : `Send email to ${sel.length || ''} selected`}</button>
     </div>
     ${rows.length ? `<div class="tablewrap"><table class="items inv">
@@ -160,10 +161,25 @@ async function load() {
 
 async function upload() {
   const f = $('inv-file').files[0];
-  if (!f) { $('inv-importout').innerHTML = '<div class="error">Choose a .csv or .xlsx file first.</div>'; return; }
-  $('inv-upload').disabled = true;
+  if (!f) return;
+  $('inv-upload').disabled = true; $('inv-importout').innerHTML = '';
   try {
-    const r = await api('/api/admin/invitees/import?filename=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await f.arrayBuffer() });
+    const buf = await f.arrayBuffer();
+    const post = (path, qs) => api(`/api/admin/invitees/${path}?filename=${encodeURIComponent(f.name)}${qs}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf });
+    // 1) which sheet (Excel files with several sheets), 2) which columns hold name and email
+    const { sheets } = await post('sheets', '');
+    let sheet = 0;
+    if (f.name.match(/\.xlsx$/i) && sheets.length) {
+      const usable = sheets.filter((x) => x.rows > 1);
+      if (!usable.length) throw new Error('This workbook has no sheet with data. Each sheet needs a heading row and at least one person.');
+      sheet = usable.length === 1 && sheets.length === 1 ? usable[0].index : await pickSheet(sheets, f.name);
+      if (sheet === null) return;
+    }
+    const sq = `&sheet=${sheet}`;
+    const title = f.name + (sheets.length > 1 ? ` · ${sheets[sheet].name}` : '');
+    const map = await mapColumns((h) => post('columns', sq + (h === undefined ? '' : `&header=${h}`)), title);
+    if (!map) return;
+    const r = await post('import', `${sq}&header=${map.header}&email=${map.email}&name=${map.names.join(',')}`);
     const list = (title, items, fn) => items.length ? `<details><summary>${title} (${items.length})</summary>${items.slice(0, 50).map(fn).join('<br>')}${items.length > 50 ? '<br>…' : ''}</details>` : '';
     $('inv-importout').innerHTML = `<div class="ok"><b>${r.added}</b> new ${r.added === 1 ? 'person' : 'people'} added.
       ${list('Skipped duplicates', r.duplicates, (d) => `Row ${d.line}: ${esc(d.email)} – ${esc(d.reason)}`)}
@@ -172,7 +188,72 @@ async function upload() {
     await load(); state.filter = 'all'; state.page = 1; renderList();
   } catch (e) {
     $('inv-importout').innerHTML = `<div class="error">${esc(e.message)}</div>`;
-  } finally { $('inv-upload').disabled = false; }
+  } finally { $('inv-upload').disabled = false; $('inv-file').value = ''; }
+}
+
+// Popup: choose which sheet of the workbook to import. Resolves the sheet index, or null on cancel.
+function pickSheet(sheets, filename) {
+  return new Promise((resolve) => {
+    const first = sheets.find((x) => x.rows > 1)?.index;
+    const el = showDialog(`<div class="map"><h3>Choose a sheet</h3><p><b>${esc(filename)}</b> has ${sheets.length} sheets. Which one holds your user list?</p>
+      <div class="sheets">${sheets.map((x) => `<label class="chip sheet ${x.rows > 1 ? '' : 'off'}"><input type="radio" name="sheet" value="${x.index}" ${x.index === first ? 'checked' : ''} ${x.rows > 1 ? '' : 'disabled'}> <b>${esc(x.name)}</b> <span>${x.rows > 1 ? `${x.rows - 1} row${x.rows === 2 ? '' : 's'}` : 'empty'}</span></label>`).join('')}</div>
+      <div class="btns"><button class="ghost" data-d="no">Cancel</button><button data-d="go">Next</button></div></div>`);
+    el.firstElementChild.classList.add('wide');
+    const onKey = (e) => { if (e.key === 'Escape') done(null); };
+    const done = (v) => { document.removeEventListener('keydown', onKey); closeDialog(); resolve(v); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => {
+      const d = e.target.closest('[data-d]')?.dataset.d;
+      if (d === 'go') { const c = el.querySelector('input:checked'); if (c) done(Number(c.value)); }
+      else if (d === 'no' || e.target === el) done(null);
+    });
+  });
+}
+
+// Popup: match "Name" and "Email" to the file's own columns (dropdowns). Several name columns are joined with a space.
+// `getInfo(header?)` fetches the column list. Resolves { email, names, header } or null.
+async function mapColumns(getInfo, title) {
+  let info = await getInfo();
+  return new Promise((resolve) => {
+    const el = showDialog('<div class="map"></div>');
+    el.firstElementChild.classList.add('wide');
+    const box = el.firstElementChild;
+    let emailSel = info.guess.emailCol, nameSel = info.guess.nameCols.length ? [...info.guess.nameCols] : [-1];
+    const opts = (sel, taken = []) => `<option value="-1" ${sel === -1 ? 'selected' : ''}>– Select column –</option>` + info.columns.filter((c) => c.index === sel || !taken.includes(c.index)).map((c) => `<option value="${c.index}" ${c.index === sel ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
+    const names = () => nameSel.filter((i) => i >= 0);
+    const draw = () => {
+      const ok = emailSel >= 0 && names().length;
+      box.innerHTML = `<h3>Match your columns</h3><p><b>${esc(title)}</b> · ${info.total} row${info.total === 1 ? '' : 's'}</p>
+        ${info.topRows.length > 1 ? `<div class="maprow"><div class="lhs">Headings are in</div><div class="rhs"><select class="text" id="map-head">${info.topRows.map((r) => `<option value="${r.index}" ${r.index === info.header ? 'selected' : ''}>Row ${r.index + 1}: ${esc(r.text)}</option>`).join('')}<option value="-1" ${info.header === -1 ? 'selected' : ''}>No heading row</option></select></div></div>` : ''}
+        <div class="maphead"><div class="lhs">We need</div><div class="rhs">Column in your file</div></div>
+        <div class="maprow"><div class="lhs">Name</div><div class="rhs">${nameSel.map((v, k) => `<div class="namepick"><select class="text" data-name="${k}">${opts(v, [emailSel, ...nameSel])}</select>${nameSel.length > 1 ? `<button class="ghost x" data-d="rm" data-k="${k}" title="Remove">✕</button>` : ''}</div>`).join('')}
+          <button class="linkbtn" data-d="add">+ Add another name column <small>(e.g. first + last name)</small></button></div></div>
+        <div class="maprow"><div class="lhs">Email</div><div class="rhs"><select class="text" id="map-email">${opts(emailSel, nameSel)}</select></div></div>
+        <div class="mapprev"><b>Preview</b>${ok ? info.sample.map((r) => `<div>${esc(names().map((c) => r[c]).filter(Boolean).join(' ') || '–')} &nbsp;<span>&lt;${esc(r[emailSel] || '')}&gt;</span></div>`).join('') : '<div>Choose a name and an email column.</div>'}</div>
+        <div class="btns"><button class="ghost" data-d="no">Cancel</button><button data-d="go" ${ok ? '' : 'disabled'}>Import</button></div>`;
+    };
+    const onKey = (e) => { if (e.key === 'Escape') done(null); };
+    const done = (v) => { document.removeEventListener('keydown', onKey); closeDialog(); resolve(v); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('change', async (e) => {
+      const t = e.target;
+      if (t.id === 'map-email') emailSel = Number(t.value);
+      else if (t.dataset.name !== undefined) nameSel[Number(t.dataset.name)] = Number(t.value);
+      else if (t.id === 'map-head') {
+        try { info = await getInfo(Number(t.value)); emailSel = info.guess.emailCol; nameSel = info.guess.nameCols.length ? [...info.guess.nameCols] : [-1]; }
+        catch (err) { alert(err.message); }
+      } else return;
+      draw();
+    });
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-d]'), d = b?.dataset.d;
+      if (d === 'go') done({ email: emailSel, names: names(), header: info.header });
+      else if (d === 'add') { nameSel.push(-1); draw(); }
+      else if (d === 'rm') { nameSel.splice(Number(b.dataset.k), 1); draw(); }
+      else if (d === 'no' || e.target === el) done(null);
+    });
+    draw();
+  });
 }
 
 /* ------------------------------------------------------------------ centered overlay */
@@ -260,7 +341,7 @@ async function onClick(e) {
     a.href = URL.createObjectURL(new Blob(['name,email\nJane Doe,jane@example.com\nJohn Smith,john@example.com\n'], { type: 'text/csv' }));
     a.download = 'glixify-user-list-sample.csv'; a.click(); URL.revokeObjectURL(a.href);
   }
-  else if (act === 'upload') upload();
+  else if (act === 'upload') $('inv-file').click();
   else if (act === 'refresh') { await load(); renderWarn(); renderList(); }
   else if (act === 'tpl') templateDialog();
   else if (act === 'preview') previewDialog();
@@ -268,6 +349,14 @@ async function onClick(e) {
     const rows = visible();
     if (rows.every((p) => state.selected.has(p.id))) rows.forEach((p) => state.selected.delete(p.id)); else rows.forEach((p) => state.selected.add(p.id));
     renderList();
+  }
+  else if (act === 'delsel') {
+    const ids = [...state.selected].filter((i) => find(i));
+    if (!ids.length) return;
+    const go = await askDialog(`<h3>Remove ${ids.length} ${ids.length === 1 ? 'person' : 'people'}?</h3><p>Their feedback links will stop working. Feedback they already submitted is kept. This cannot be undone.</p>`, `Remove ${ids.length}`);
+    if (!go) return;
+    try { await api('/api/admin/invitees/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }); ids.forEach((i) => state.selected.delete(i)); await load(); renderList(); }
+    catch (err) { infoDialog(`<h3>Could not remove</h3><p>${esc(err.message)}</p>`); }
   }
   else if (act === 'sendsel') send([...state.selected].filter((i) => find(i)));
   else if (act === 'send1') send([Number(id)]);
@@ -285,6 +374,7 @@ async function onClick(e) {
   else if (act === 'next') { state.page++; renderList(); }
 }
 
+app.addEventListener('change', (e) => { if (e.target.id === 'inv-file') upload(); });
 usersApp.addEventListener('change', (e) => {
   const t = e.target;
   if (t.type !== 'checkbox') return;
