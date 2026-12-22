@@ -6,7 +6,7 @@ import 'dotenv/config';
 export const DEFAULT_SUBJECT = 'We would love your feedback on Glixify';
 export const DEFAULT_MESSAGE = `Hi {{name}},
 
-Thank you for being part of Glixify. We would like to understand your experience and what we can do better. It takes about 5-7 minutes.
+Thank you for being part of Glixify. We would like to understand your experience and what we can do better. It takes about 5 minutes.
 
 Please share your feedback using your personal link:
 {{link}}`;
@@ -82,7 +82,7 @@ export function render(message, subject, person, template = 'invite', inline = f
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${esc(subj)}</title></head>
 <body bgcolor="#EFEDE8" style="margin:0;padding:0;background:#EFEDE8">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#EFEDE8">Your feedback helps us make Glixify better. It takes about 5-7 minutes.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#EFEDE8">Your feedback helps us make Glixify better. It takes about 5 minutes.</div>
 <table bgcolor="#EFEDE8" border="0" cellpadding="0" cellspacing="0" style="background:#EFEDE8" width="100%"><tr><td align="center" style="padding:0">
 <table bgcolor="#FFFFFF" border="0" cellpadding="0" cellspacing="0" style="width:640px;max-width:100%;background:#FFFFFF" width="640">
 <tr><td style="padding:0"><img alt="Glixify | Stixis AI Solutions" src="${inline ? `cid:${cidOf('header.jpg')}` : `${base}/email/header.jpg`}" style="display:block;width:100%;max-width:640px;height:auto;border:0" width="640"/></td></tr>
@@ -91,7 +91,7 @@ export function render(message, subject, person, template = 'invite', inline = f
 <table border="0" cellpadding="0" cellspacing="0"><tr><td bgcolor="#F5821F" style="background:#F5821F;padding:6px 14px;border-radius:14px;${F}font-size:11px;font-weight:bold;letter-spacing:2px;color:#1A0F05">&#10003;&nbsp; YOUR FEEDBACK MATTERS</td></tr></table>
 <p style="margin:18px 0 0;${F}font-size:30px;line-height:36px;font-weight:bold;color:#FFFFFF">Help us shape<br/><span style="color:#F5821F">a better Glixify</span></p>
 <table border="0" cellpadding="0" cellspacing="0" style="margin-top:16px"><tr><td bgcolor="#F5821F" height="3" style="background:#F5821F;font-size:0;line-height:0" width="56">&nbsp;</td></tr></table>
-<p style="margin:14px 0 0;${F}font-size:15px;line-height:24px;color:#C9CDD4">Tell us about your experience &mdash; it takes about 5&ndash;7 minutes.</p>
+<p style="margin:14px 0 0;${F}font-size:15px;line-height:24px;color:#C9CDD4">Tell us about your experience &mdash; it takes about 5 minutes.</p>
 </td></tr>
 <tr><td bgcolor="#F5821F" height="3" style="background:#F5821F;height:3px;font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td style="padding:28px 36px 0">${content}</td></tr>

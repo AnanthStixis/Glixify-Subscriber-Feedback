@@ -69,7 +69,7 @@ function render() {
 
   app.innerHTML = `
     <div class="progress">
-      <div class="meta"><span>Metabolic Health Management Platform · about 5–7 minutes</span><b>Section ${step} of ${total}</b></div>
+      <div class="meta"><span>Metabolic Health Management Platform · about 5 minutes</span><b>Section ${step} of ${total}</b></div>
       <div class="bar"><div style="width:${((step - 1) / total) * 100}%"></div></div>
     </div>
     ${body}

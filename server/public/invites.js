@@ -39,7 +39,7 @@ function shell() {
   const saved = JSON.parse(localStorage.getItem(SAVED) || 'null');
   // Older versions saved the old default wording in this browser; drop those retired lines (the email design now adds the sign-off itself).
   if (saved?.message) {
-    const clean = saved.message.replace(/\n*This link is unique to you, so please do not forward it\.[ \t]*/g, '').replace(/\n*Thank you,\s*\n\s*Team Glixify\s*$/i, '').trimEnd();
+    const clean = saved.message.replace(/about 5[-–]7 minutes/g, 'about 5 minutes').replace(/\n*This link is unique to you, so please do not forward it\.[ \t]*/g, '').replace(/\n*Thank you,\s*\n\s*Team Glixify\s*$/i, '').trimEnd();
     if (clean !== saved.message) { saved.message = clean; localStorage.setItem(SAVED, JSON.stringify(saved)); }
   }
   const sel = state.meta.templates.some((t) => t.id === saved?.template) ? saved.template : 'invite';
