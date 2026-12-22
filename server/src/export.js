@@ -5,7 +5,8 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { sections, allQuestions } from '../public/questions.js';
 
-const LOGO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'glixify-logo-transparent.png');
+// same banner as the emails and web pages (1280x130)
+const BANNER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'email', 'header.jpg');
 const NAVY = '#0B2A5B';
 const ORANGE = '#E8832A';
 const CREAM = '#FFF7EF';
@@ -109,14 +110,11 @@ export async function buildXlsx(rows, meta) {
 
   const sm = wb.addWorksheet('Summary');
   sm.columns = [{ width: 34 }, { width: 44 }];
-  const img = wb.addImage({ buffer: fs.readFileSync(LOGO), extension: 'png' });
-  for (let i = 1; i <= 5; i++) {
-    const br = sm.getRow(i);
-    br.height = 21;
-    [1, 2].forEach((c) => { br.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B2A5B' } }; });
-    br.commit?.();
-  }
-  sm.addImage(img, { tl: { col: 0.12, row: 1.1 }, ext: { width: 198, height: 67 } });
+  const img = wb.addImage({ buffer: fs.readFileSync(BANNER), extension: 'jpeg' });
+  sm.getRow(1).height = 21;
+  sm.getRow(2).height = 21;
+  sm.addImage(img, { tl: { col: 0, row: 0 }, ext: { width: 556, height: 56 } });
+  sm.getRow(3).height = 12;
   sm.addRow(['Member Feedback Report']).font = { bold: true, size: 16, color: { argb: 'FF0B2A5B' } };
   sm.addRow([`Filter: ${meta.filterLabel}`]);
   sm.addRow([`Generated: ${new Date().toLocaleString()}`]);
@@ -134,15 +132,12 @@ export function buildPdf(rows, meta, stream) {
   doc.pipe(stream);
   const W = doc.page.width, L = 40, R = W - 40, CW = R - L;
 
-  // header band
-  doc.rect(0, 0, W, 86).fill(NAVY);
-  doc.rect(0, 86, W, 4).fill(ORANGE);
-  doc.image(LOGO, L, 12, { fit: [170, 62], align: 'left', valign: 'center' });
-  const tx = L + 190;
-  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(19).text('Member Feedback Report', tx, 22, { width: R - tx, lineBreak: false });
-  doc.fillColor('#c9d6ea').font('Helvetica').fontSize(8)
-    .text(`Filter: ${meta.filterLabel}`, tx, 50, { width: R - tx, height: 10, lineBreak: false, ellipsis: true })
-    .text(`Generated: ${new Date().toLocaleString()}`, tx, 62, { width: R - tx, lineBreak: false });
+  // header banner, then report title and filter details
+  doc.image(BANNER, 0, 0, { width: W });
+  doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(17).text('Member Feedback Report', L, 74, { width: CW, lineBreak: false });
+  doc.fillColor(MUTE).font('Helvetica').fontSize(8)
+    .text(`Filter: ${meta.filterLabel}`, L, 94, { width: CW - 170, height: 10, lineBreak: false, ellipsis: true })
+    .text(`Generated: ${new Date().toLocaleString()}`, R - 160, 94, { width: 160, align: 'right', lineBreak: false });
 
   // KPI boxes
   const k = summarise(rows);
