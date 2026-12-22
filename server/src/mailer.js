@@ -107,7 +107,7 @@ export function render(message, subject, person, template = 'invite', inline = f
 <tr><td bgcolor="#F5821F" height="3" style="background:#F5821F;height:3px;font-size:0;line-height:0">&nbsp;</td></tr>
 <tr><td class="px" style="padding:28px 36px 0">${content}</td></tr>
 <tr><td class="px" style="padding:26px 36px 28px;${F}font-size:15px;line-height:24px;color:#4A505B">Warm regards,<br/><b style="color:#16181D">Team Glixify</b></td></tr>
-<tr><td class="px" bgcolor="#141418" style="background:#141418;padding:14px 36px 22px;${F}font-size:11px;line-height:18px;color:#9AA1AC">&copy; 2026 Glixify. Powered by Stixis.ai. <a href="https://www.glixify.ai" style="color:#F5821F;text-decoration:none">www.glixify.ai</a></td></tr>
+<tr><td class="px" align="center" bgcolor="#141418" style="text-align:center;background:#141418;padding:14px 36px 22px;${F}font-size:11px;line-height:18px;color:#9AA1AC">&copy; 2026 Glixify. Powered by Stixis.ai. <a href="https://www.glixify.ai" style="color:#F5821F;text-decoration:none">www.glixify.ai</a></td></tr>
 </table></td></tr></table></body></html>`;
   return { subject: subj, text, html };
 }
