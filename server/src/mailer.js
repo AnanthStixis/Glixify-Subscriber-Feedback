@@ -80,23 +80,34 @@ export function render(message, subject, person, template = 'invite', inline = f
   const subj = fill(String(subject || DEFAULT_SUBJECT));
   const base = esc(baseUrl());
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${esc(subj)}</title></head>
+<html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${esc(subj)}</title>
+<style>
+@media only screen and (max-width:640px) {
+  .wrap { width:100% !important; }
+  .fluid { width:100% !important; }
+  .px { padding-left:18px !important; padding-right:18px !important; }
+  .h1 { font-size:25px !important; line-height:31px !important; }
+  .h1 span { font-size:25px !important; line-height:31px !important; }
+  .stack { display:block !important; width:100% !important; box-sizing:border-box !important; }
+  .gap { display:block !important; width:100% !important; height:12px !important; font-size:0 !important; line-height:12px !important; }
+}
+</style></head>
 <body bgcolor="#EFEDE8" style="margin:0;padding:0;background:#EFEDE8">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#EFEDE8">Your feedback helps us make Glixify better. It takes about 5 minutes.</div>
 <table bgcolor="#EFEDE8" border="0" cellpadding="0" cellspacing="0" style="background:#EFEDE8" width="100%"><tr><td align="center" style="padding:0">
-<table bgcolor="#FFFFFF" border="0" cellpadding="0" cellspacing="0" style="width:640px;max-width:100%;background:#FFFFFF" width="640">
+<table class="wrap" bgcolor="#FFFFFF" border="0" cellpadding="0" cellspacing="0" style="width:640px;max-width:100%;background:#FFFFFF" width="640">
 <tr><td style="padding:0"><img alt="Glixify | Stixis AI Solutions" src="${inline ? `cid:${cidOf('header.jpg')}` : `${base}/email/header.jpg`}" style="display:block;width:100%;max-width:640px;height:auto;border:0" width="640"/></td></tr>
 <tr><td bgcolor="#F5821F" height="4" style="background:#F5821F;height:4px;font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td bgcolor="#141418" style="background:#141418;padding:38px 36px">
+<tr><td class="px" bgcolor="#141418" style="background:#141418;padding:38px 36px">
 <table border="0" cellpadding="0" cellspacing="0"><tr><td bgcolor="#F5821F" style="background:#F5821F;padding:6px 14px;border-radius:14px;${F}font-size:11px;font-weight:bold;letter-spacing:2px;color:#1A0F05">&#10003;&nbsp; YOUR FEEDBACK MATTERS</td></tr></table>
-<p style="margin:18px 0 0;${F}font-size:30px;line-height:36px;font-weight:bold;color:#FFFFFF">Help us shape<br/><span style="color:#F5821F">a better Glixify</span></p>
+<p class="h1" style="margin:18px 0 0;${F}font-size:30px;line-height:36px;font-weight:bold;color:#FFFFFF">Help us shape<br/><span style="color:#F5821F">a better Glixify</span></p>
 <table border="0" cellpadding="0" cellspacing="0" style="margin-top:16px"><tr><td bgcolor="#F5821F" height="3" style="background:#F5821F;font-size:0;line-height:0" width="56">&nbsp;</td></tr></table>
 <p style="margin:14px 0 0;${F}font-size:15px;line-height:24px;color:#C9CDD4">Tell us about your experience &mdash; it takes about 5 minutes.</p>
 </td></tr>
 <tr><td bgcolor="#F5821F" height="3" style="background:#F5821F;height:3px;font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td style="padding:28px 36px 0">${content}</td></tr>
-<tr><td style="padding:26px 36px 28px;${F}font-size:15px;line-height:24px;color:#4A505B">Warm regards,<br/><b style="color:#16181D">Team Glixify</b></td></tr>
-<tr><td bgcolor="#141418" style="background:#141418;padding:14px 36px 22px;${F}font-size:11px;line-height:18px;color:#9AA1AC">&copy; 2026 Glixify. Powered by Stixis.ai. <a href="https://www.glixify.ai" style="color:#F5821F;text-decoration:none">www.glixify.ai</a></td></tr>
+<tr><td class="px" style="padding:28px 36px 0">${content}</td></tr>
+<tr><td class="px" style="padding:26px 36px 28px;${F}font-size:15px;line-height:24px;color:#4A505B">Warm regards,<br/><b style="color:#16181D">Team Glixify</b></td></tr>
+<tr><td class="px" bgcolor="#141418" style="background:#141418;padding:14px 36px 22px;${F}font-size:11px;line-height:18px;color:#9AA1AC">&copy; 2026 Glixify. Powered by Stixis.ai. <a href="https://www.glixify.ai" style="color:#F5821F;text-decoration:none">www.glixify.ai</a></td></tr>
 </table></td></tr></table></body></html>`;
   return { subject: subj, text, html };
 }
