@@ -117,12 +117,14 @@ async function previewDialog(tpl = state.tpl, back) {
   const done = () => { document.removeEventListener('keydown', onKey); closeDialog(); back?.(); };
   const onKey = (e) => { if (e.key === 'Escape') done(); };
   document.addEventListener('keydown', onKey);
+  el.onclick = (ev) => { if (ev.target === el) done(); };
   let m;
   try { m = await api('/api/admin/invitees/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tpl) }); }
   catch (e) { el.firstElementChild.innerHTML = `<h3>Preview failed</h3><p>${esc(e.message)}</p><div class="btns"><button data-d="x">Close</button></div>`; el.onclick = (ev) => { if (ev.target.closest('[data-d]') || ev.target === el) done(); }; return; }
-  el.firstElementChild.classList.add('wide');
+  if (!el.isConnected) return;
+  el.firstElementChild.classList.add('wide', 'preview');
   el.firstElementChild.innerHTML = `<h3>Email preview</h3><p><b>Subject:</b> ${esc(m.subject)}</p>
-    <iframe class="mailprev" sandbox="" title="Email preview"></iframe>
+    <iframe class="mailprev" sandbox="allow-same-origin" title="Email preview"></iframe>
     <div class="btns"><button data-d="x" data-autofocus>${back ? 'Back to editing' : 'Close'}</button></div>`;
   el.querySelector('iframe').srcdoc = m.html;
   el.onclick = (ev) => { if (ev.target.closest('[data-d]') || ev.target === el) done(); };
@@ -276,12 +278,26 @@ async function mapColumns(getInfo, title) {
 
 /* ------------------------------------------------------------------ centered overlay */
 let overlay;
-function showDialog(html) {
+// Every popup gets a close icon (pass closable=false for one that must stay open). Clicking it behaves like clicking
+// the backdrop, so each popup's own cancel logic runs. It is re-added when a popup redraws its contents.
+function showDialog(html, closable = true) {
   overlay?.remove();
   overlay = document.createElement('div');
   overlay.className = 'dlg-overlay';
   overlay.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(overlay);
+  if (closable) {
+    const root = overlay, box = root.firstElementChild;
+    const addClose = () => {
+      if (box.querySelector(':scope > .dlg-x')) return;
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'dlg-x'; x.textContent = '✕'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
+      x.onclick = (e) => { e.stopPropagation(); root.click(); };
+      box.prepend(x);
+    };
+    addClose();
+    new MutationObserver(addClose).observe(box, { childList: true });
+  }
   overlay.querySelector('[data-autofocus]')?.focus();
   return overlay;
 }
@@ -298,7 +314,7 @@ function askDialog(html, goLabel) {
 }
 function infoDialog(html) {
   const el = showDialog(`${html}<div class="btns"><button data-d="ok" data-autofocus>OK</button></div>`);
-  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]') || e.target === el) closeDialog(); });
 }
 
 async function send(ids, skipConfirm = false) {
@@ -317,7 +333,7 @@ async function send(ids, skipConfirm = false) {
     showDialog(`<h3>Sending emails…</h3><div class="count">${ok} <small>of ${total} sent</small></div>
       <div class="bar"><div style="width:${(doneN / total) * 100}%"></div></div>
       <div class="stats"><span class="g">✓ ${ok} sent</span><span class="r">✕ ${failed.length} failed</span><span>${total - doneN} remaining</span></div>
-      <p>Please keep this page open.</p>`);
+      <p>Please keep this page open.</p>`, false);
   };
   draw();
   for (let i = 0; i < ids.length; i += BATCH) {
@@ -341,7 +357,7 @@ async function send(ids, skipConfirm = false) {
     <div class="stats"><span class="g">✓ ${ok} sent</span><span class="r">✕ ${failed.length} failed</span></div>
     ${failed.length ? `<p>Failed recipients stay selected so you can retry.</p><div class="fails">${failed.slice(0, 20).map((f) => `<b>${who(f.id)}</b>: ${esc(f.error)}`).join('<br>')}${failed.length > 20 ? '<br>…' : ''}</div>` : ''}
     <div class="btns"><button data-d="ok" data-autofocus>Close</button></div>`);
-  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]')) closeDialog(); });
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-d]') || e.target === el) closeDialog(); });
 }
 
 // Popup: add a single person by hand, optionally emailing them straight away.

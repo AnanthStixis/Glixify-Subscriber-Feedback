@@ -273,14 +273,19 @@ button.danger { color:#a32424; } button.danger:hover { background:#fde4e4; borde
 [hidden] { display:none !important; }
 
 /* ---- send overlay ---- */
-.dlg-overlay { position:fixed; inset:0; background:rgba(20,20,24,.55); backdrop-filter:blur(2px); display:grid; place-items:center; z-index:100; padding:16px; }
-.dialog { background:#fff; border-radius:16px; width:min(440px,100%); padding:24px 26px; box-shadow:0 20px 50px rgba(20,20,24,.35); text-align:center; }
+.dlg-overlay { position:fixed; inset:0; background:rgba(20,20,24,.55); backdrop-filter:blur(2px); display:grid; grid-template-columns:minmax(0,1fr); place-items:center; z-index:100; padding:16px; }
+.dialog { position:relative; background:#fff; border-radius:16px; width:min(440px,100%); padding:24px 26px; box-shadow:0 20px 50px rgba(20,20,24,.35); text-align:center; }
 .dialog h3 { font-size:1.15rem; margin:0 0 6px; } .dialog p { color:var(--mute); font-size:.9rem; margin:4px 0; }
 .dialog .count { font-size:2.2rem; font-weight:800; color:var(--navy); line-height:1.2; margin:10px 0 2px; } .dialog .count small { font-size:1rem; color:var(--mute); font-weight:600; }
 .dialog .bar { margin:12px 0 6px; }
 .dialog .stats { display:flex; justify-content:center; gap:18px; font-size:.88rem; margin:8px 0 2px; } .dialog .stats .g { color:#14724d; } .dialog .stats .r { color:#a32424; }
 .dialog .fails { text-align:left; max-height:140px; overflow:auto; background:#fef3f2; border:1px solid #fecdca; border-radius:10px; padding:8px 12px; margin-top:10px; font-size:.78rem; color:#a32424; word-break:break-word; }
 .dialog .btns { display:flex; justify-content:center; gap:10px; margin-top:18px; }
+
+.dialog .dlg-x { position:absolute; top:10px; right:10px; width:32px; height:32px; padding:0; display:grid; place-items:center; background:transparent; color:var(--mute); border:0; border-radius:8px; box-shadow:none; font-size:1rem; line-height:1; cursor:pointer; }
+.dialog .dlg-x:hover { background:var(--sky); color:var(--navy); transform:none; box-shadow:none; }
+.dialog h3 { padding:0 28px; }
+.dialog.wide h3 { padding-left:0; }
 
 /* ---- template popup / preview ---- */
 .dialog.wide { width:min(740px,100%); text-align:left; max-height:92vh; overflow:auto; }
@@ -290,7 +295,21 @@ button.danger { color:#a32424; } button.danger:hover { background:#fde4e4; borde
 .mailprev { width:100%; height:62vh; border:1px solid var(--line); border-radius:10px; background:#EEF2F8; margin-top:8px; }
 .tplsum { background:var(--sky); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:8px 0 12px; font-size:.9rem; }
 .tplprev { color:var(--mute); }
-@media (max-width:600px) { .dlg-overlay { padding:8px; } .dialog.wide { padding:16px 12px; } .mailprev { height:66vh; } }
+/* preview: the dialog fits the screen and only the email inside the frame scrolls */
+.dialog.preview { display:flex; flex-direction:column; height:92vh; height:92dvh; max-height:none; overflow:hidden; }
+.dialog.preview > :not(.dlg-x) { flex:none; }
+.dialog.preview .dlg-x { top:6px; right:6px; }
+.dialog.preview .mailprev { flex:1 1 0; min-height:0; height:auto; display:block; }
+.dialog.preview .btns { margin-top:10px; }
+@media (max-width:600px) { .dlg-overlay { padding:8px; } .dialog.wide { padding:16px 12px; } }
+@media (max-width:600px), (max-height:520px) {
+  .dlg-overlay:has(.dialog.preview) { padding:0; }
+  .dialog.preview { width:100%; height:100vh; height:100dvh; border-radius:0; padding:10px; }
+  .dialog.preview h3 { font-size:1rem; margin:0; }
+  .dialog.preview p { margin:0; font-size:.8rem; }
+  .dialog.preview .btns { margin-top:8px; }
+  .dialog.preview .btns button { padding-top:6px; padding-bottom:6px; }
+}
 
 /* ---- column mapping popup ---- */
 .dialog.wide select.text { width:100%; box-sizing:border-box; }
