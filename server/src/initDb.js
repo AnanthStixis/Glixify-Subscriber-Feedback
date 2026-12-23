@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import 'dotenv/config';
 
 const base = {
-  host: process.env.PGHOST || 'localhost',
-  port: Number(process.env.PGPORT || 5432),
-  user: process.env.PGUSER || 'postgres',
-  password: process.env.PGPASSWORD,
+  host: process.env.DB_HOST || 'localhost',
+  port: Number(process.env.DB_PORT || 5432),
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD,
 };
-const dbName = process.env.PGDATABASE || 'glixify_feedback';
+const dbName = process.env.DB_NAME || 'glixify_feedback';
 
 // Creating the database is optional: if the user is not allowed to (or cannot reach the
 // maintenance "postgres" db), carry on and assume the database already exists.

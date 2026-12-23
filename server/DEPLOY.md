@@ -24,7 +24,7 @@ Tables are created automatically when the container starts.
 
 ```bash
 cp server/.env.docker.example server/.env
-nano server/.env          # PGHOST=10.0.0.15, PGUSER, PGPASSWORD, PGDATABASE; keep PORT=8006
+nano server/.env          # DB_HOST=10.0.0.15, DB_USER, DB_PASSWORD, DB_NAME; keep PORT=8006
 ```
 
 ## 3. Deploy / redeploy (from the repo root)
